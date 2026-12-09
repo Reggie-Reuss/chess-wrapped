@@ -463,53 +463,82 @@
     text(svg, X(0), pad - 9, 'Fast', { 'font-size': 10, 'text-anchor': 'middle' });
     text(svg, X(0), S - pad + 18, 'Deep', { 'font-size': 10, 'text-anchor': 'middle' });
     // famous players
-    const named = new Set(opts.labels || []);
+    const named = new Set(); // players whose name made it onto the map
     const hits = [], boxes = [], later = [];
     const mx = X(clamp(me.x)), my = Y(clamp(me.y)), acc = opts.accent || COLORS.ink;
+    const lines = []; // leader lines already placed
+    const over = (b, o) => b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0;
+    // does line l pass through box o? (sampled every 2 px, ignoring its first `skip` px)
+    const through = (l, o, skip) => {
+      const len = Math.hypot(l.x2 - l.x1, l.y2 - l.y1), n = Math.max(1, Math.ceil(len / 2));
+      for (let i = 0; i <= n; i++) {
+        if (len * i / n < skip) continue;
+        const x = l.x1 + (l.x2 - l.x1) * i / n, y = l.y1 + (l.y2 - l.y1) * i / n;
+        if (x > o.x0 && x < o.x1 && y > o.y0 && y < o.y1) return true;
+      }
+      return false;
+    };
+    const turn = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+    const cross = (a, c) => turn(a.x1, a.y1, a.x2, a.y2, c.x1, c.y1) * turn(a.x1, a.y1, a.x2, a.y2, c.x2, c.y2) < 0 &&
+      turn(c.x1, c.y1, c.x2, c.y2, a.x1, a.y1) * turn(c.x1, c.y1, c.x2, c.y2, a.x2, a.y2) < 0;
     // soft: the quadrant names may be covered when there is no other room
-    const hit = (b, soft) => boxes.some(o => !(soft && o.q) && b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0);
+    const hit = (b, soft) => boxes.some(o => !(soft && o.q) && over(b, o)) || lines.some(l => through(l, b, 0));
     // every dot is an obstacle for the names
-    boxes.push(...qBoxes, { x0: mx - 9, x1: mx + 9, y0: my - 9, y1: my + 9 },
+    const meBox = { x0: mx - 9, x1: mx + 9, y0: my - 9, y1: my + 9 }, dotBox = {};
+    boxes.push(...qBoxes, meBox,
       { x0: X(0) - 16, x1: X(0) + 16, y0: pad - 20, y1: pad - 4 }, { x0: X(0) - 16, x1: X(0) + 16, y0: S - pad + 6, y1: S - pad + 22 }); // "Fast" and "Deep"
-    (others || []).forEach(o => { const cx = X(clamp(o.x)), cy = Y(clamp(o.y)); boxes.push({ x0: cx - 5, x1: cx + 5, y0: cy - 5, y1: cy + 5 }); });
+    (others || []).forEach(o => { const cx = X(clamp(o.x)), cy = Y(clamp(o.y)); boxes.push(dotBox[o.id] = { x0: cx - 5, x1: cx + 5, y0: cy - 5, y1: cy + 5 }); });
     const meName = me.label || 'You', mw = meName.length * 7 + 4;
     const meAt = [[mx, my - 14, 'middle'], [mx, my + 24, 'middle'], [mx + 13, my + 4, 'start'], [mx - 13, my + 4, 'end']].map(([x, y, anchor]) => {
       const x0 = anchor === 'middle' ? x - mw / 2 : anchor === 'start' ? x : x - mw;
       return { x: x, y: y, anchor: anchor, box: { x0: x0, x1: x0 + mw, y0: y - 11, y1: y + 2 } };
     }).find(c => c.box.y0 > 2 && c.box.y1 < S - 2 && c.box.x0 > 2 && c.box.x1 < S - 2 && !hit(c.box)) || { x: mx, y: my < pad + 30 ? my + 24 : my - 14, anchor: 'middle', box: null };
     if (meAt.box) boxes.push(meAt.box);
-    // a name goes beside its dot, nudged up or down until it clears the names already placed
-    const place = (cx, cy, name) => {
-      const w = name.length * 5.9, pref = cx > S - pad - w - 14;
+    // a name goes beside its dot, nudged up or down (and, in a crowd, a step farther out) until it
+    // clears the names already placed; the nearest free spot wins. A name off its dot, or for a dot
+    // hidden under yours, gets a thin leader line, which may not run through another dot, name or line
+    // (the faint quadrant names excepted).
+    const spots = [];
+    [9, 24, 40].forEach(gap => [0, 12, -12, 24, -24, 36, -36, 48, -48].forEach(dy => spots.push({ gap: gap, dy: dy, cost: Math.abs(dy) + (gap - 9) * 1.2 })));
+    spots.sort((a, b) => a.cost - b.cost);
+    const place = (id, cx, cy, name) => {
+      const w = name.length * 5.9, pref = cx > S - pad - w - 14, under = Math.hypot(cx - mx, cy - my) <= 10;
       for (const soft of [false, true]) {
-        for (const dy of [0, 12, -12, 24, -24]) {
+        for (const s of spots) {
           for (const left of [pref, !pref]) {
-            const x0 = left ? cx - 9 - w : cx + 9;
-            const b = { x0: x0, x1: x0 + w, y0: cy + dy - 8, y1: cy + dy + 4 };
+            const x0 = left ? cx - s.gap - w : cx + s.gap;
+            const b = { x0: x0, x1: x0 + w, y0: cy + s.dy - 8, y1: cy + s.dy + 4 };
             if (b.y0 < pad + 2 || b.y1 > S - pad - 2 || b.x0 < 4 || b.x1 > S - 4) continue;
-            if (!hit(b, soft)) { boxes.push(b); return { x: left ? cx - 9 : cx + 9, y: cy + dy + 4, anchor: left ? 'end' : 'start', dy: dy, cx: cx, cy: cy }; }
+            if (hit(b, soft)) continue;
+            const ax = left ? cx - s.gap : cx + s.gap;
+            const l = (s.dy || s.gap > 9 || under) ? { x1: cx, y1: cy, x2: ax + (left ? 2 : -2), y2: cy + s.dy } : null;
+            if (l && (lines.some(m => cross(l, m)) ||
+              boxes.some(o => o !== dotBox[id] && !(under && o === meBox) && !o.q && through(l, o, 4)))) continue;
+            boxes.push(b);
+            if (l) lines.push(l);
+            return { x: ax, y: cy + s.dy + 4, anchor: left ? 'end' : 'start', line: l };
           }
         }
       }
       return null;
     };
-    // named players are drawn last (on top) and get the first pick of label spots, best match first
+    // named players get the first pick of label spots, best match first; a name with no clean spot is
+    // left off (the list beside the map still has it) and its dot drawn like the rest
     const order = opts.labels || [];
+    order.forEach(id => {
+      const o = (others || []).find(q => q.id === id);
+      if (!o) return;
+      const at = place(o.id, X(clamp(o.x)), Y(clamp(o.y)), o.name);
+      if (at) { later.push([at, o.name]); named.add(id); }
+    });
+    // named dots are drawn last, on top
     (others || []).slice().sort((a, b) => (order.indexOf(a.id) + 1 || 1e9) - (order.indexOf(b.id) + 1 || 1e9)).reverse().forEach(o => {
       const cx = X(clamp(o.x)), cy = Y(clamp(o.y)), on = named.has(o.id);
       el('circle', { cx: cx, cy: cy, r: on ? 5.5 : 4.5, fill: on ? COLORS.ink : '#8a919c', stroke: COLORS.surface, 'stroke-width': 2 }, svg);
       hits.push({ cx: cx, cy: cy, title: o.name, rows: o.sub ? [{ value: '', label: o.sub }] : [] });
     });
-    order.forEach(id => {
-      const o = (others || []).find(q => q.id === id);
-      if (!o) return;
-      const at = place(X(clamp(o.x)), Y(clamp(o.y)), o.name);
-      if (at) later.push([at, o.name]);
-    });
-    // a name moved off its dot, or a dot hidden under yours, gets a thin leader line
     later.forEach(([at]) => {
-      if (!at.dy && Math.hypot(at.cx - mx, at.cy - my) > 10) return;
-      el('line', { x1: at.cx, y1: at.cy, x2: at.x + (at.anchor === 'end' ? 2 : -2), y2: at.y - 4, stroke: COLORS.ink, 'stroke-opacity': 0.45, 'stroke-width': 1 }, svg);
+      if (at.line) el('line', Object.assign({ stroke: COLORS.ink, 'stroke-opacity': 0.45, 'stroke-width': 1 }, at.line), svg);
     });
     later.forEach(([at, name]) => text(svg, at.x, at.y, name, { 'text-anchor': at.anchor, 'font-size': 10.5, 'font-weight': 600, fill: COLORS.ink, 'paint-order': 'stroke', stroke: COLORS.surface, 'stroke-width': 3 }));
     // you, on top
