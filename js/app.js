@@ -1,0 +1,1238 @@
+/*
+ * Chess Wrapped - the page: form, loading, the story, the full report, the share image.
+ * Anything that came from an API (usernames, opponent names, openings) is set with
+ * textContent, never as HTML.
+ */
+(function () {
+  'use strict';
+  const CW = window.CW;
+  const C = CW.charts;
+  const BD = CW.board;
+  const $ = id => document.getElementById(id);
+
+  const fmt = n => (n == null ? 'n/a' : Math.round(n).toLocaleString());
+  const pct = x => (x == null ? 'n/a' : Math.round(x * 100) + '%');
+  const signed = n => (n > 0 ? '+' : n < 0 ? '−' : '±') + Math.abs(Math.round(n)).toLocaleString();
+  const fmtDate = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  const fmtDay = k => new Date(k + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+  const monthName = m => CW.monthName(m);
+  const plural = (n, one, many) => fmt(n) + ' ' + (Math.round(n) === 1 ? one : (many || one + 's'));
+  const howWord = { checkmate: 'checkmate', resign: 'resignation', timeout: 'time', abandon: 'abandonment', agreement: 'agreement', repetition: 'repetition', stalemate: 'stalemate', insufficient: 'insufficient material', '50move': '50-move rule', 'timeout-vs-insufficient': 'timeout vs insufficient material', draw: 'agreement', other: 'other' };
+  const PATTERN = { smothered: 'Smothered mate', 'back-rank': 'Back-rank mate', double: 'Double-check mate', discovered: 'Discovered mate', 'en-passant': 'En passant mate', castling: 'Mate by castling', promotion: 'Mate by promotion', pawn: 'Pawn mate', king: 'Mate by a king move' };
+  const PATTERN_SHORT = { smothered: 'smothered', 'back-rank': 'back-rank', double: 'double check', discovered: 'discovered', 'en-passant': 'en passant', castling: 'by castling', promotion: 'by promotion', pawn: 'by a pawn', king: 'by a king move' };
+  const PATTERN_ORDER = ['en-passant', 'castling', 'king', 'smothered', 'double', 'promotion', 'discovered', 'pawn', 'back-rank'];
+  const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+
+  let state = { report: null, cards: [], idx: 0, paused: false, abort: null, timer: null, current: null };
+
+  function h(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function append(parent, ...kids) { kids.flat().forEach(k => k && parent.appendChild(typeof k === 'string' ? document.createTextNode(k) : k)); return parent; }
+  // a sentence with **bold** parts, built safely from plain strings
+  function rich(cls, parts) {
+    const p = h('p', cls);
+    parts.flat().forEach(x => { if (x == null || x === '') return; if (typeof x === 'string') p.appendChild(document.createTextNode(x)); else p.appendChild(h('b', null, x.b)); });
+    return p;
+  }
+  const B = s => ({ b: String(s) });
+  const capital = s => (s ? s[0].toUpperCase() + s.slice(1) : s);
+  const duration = min => (min >= 90 ? (min / 60).toFixed(1) + ' hours' : Math.round(min) + ' minutes');
+  const siteName = s => (s === 'lichess' ? 'Lichess' : 'Chess.com');
+  const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const moveCount = g => Math.ceil((g.san ? g.san.length : 0) / 2);
+
+  function show(view) {
+    ['start', 'load', 'error', 'story', 'report'].forEach(v => { $('view-' + v).hidden = v !== view; });
+    C.hideTip();
+    if (view !== 'start' && state.hero) state.hero.stop();
+    if (view === 'start' && state.hero) state.hero.restart();
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------------- start ---------------- */
+  // The Opera Game, Paris 1858 (Morphy vs the Duke of Brunswick and Count Isouard).
+  const OPERA = 'e4 e5 Nf3 d6 d4 Bg4 dxe5 Bxf3 Qxf3 dxe5 Bc4 Nf6 Qb3 Qe7 Nc3 c6 Bg5 b5 Nxb5 cxb5 Bxb5+ Nbd7 O-O-O Rd8 Rxd7 Rxd7 Rd1 Qe6 Bxd7+ Nxd7 Qb8+ Nxb8 Rd8#'.split(' ');
+  function initStart() {
+    const knight = 'url("' + CW.pieceUrl('N') + '")';
+    document.querySelectorAll('.brand-mark i, .load-mark').forEach(n => { n.style.backgroundImage = knight; });
+    const icon = document.querySelector('link[rel=icon]');
+    if (icon) icon.href = CW.pieceUrl('N');
+    const sel = $('f-year');
+    const now = new Date();
+    const def = now.getMonth() >= 9 ? now.getFullYear() : now.getFullYear() - 1;
+    for (let y = now.getFullYear(); y >= 2008; y--) {
+      const o = h('option', null, String(y));
+      o.value = y;
+      if (y === def) o.selected = true;
+      sel.appendChild(o);
+    }
+    const gh = /^([\w-]+)\.github\.io$/i.exec(location.hostname);
+    if (gh) {
+      const repo = location.pathname.split('/').filter(Boolean)[0];
+      const a = $('repo-link');
+      a.href = 'https://github.com/' + gh[1] + (repo ? '/' + repo : '');
+      a.hidden = false;
+    }
+    $('start-form').addEventListener('submit', ev => {
+      ev.preventDefault();
+      const f = new FormData(ev.target);
+      const user = String(f.get('user') || '').trim();
+      if (!/^[A-Za-z0-9_-]{2,40}$/.test(user)) { alert('Usernames are letters, numbers, - and _ only.'); return; }
+      run(f.get('site'), user, +f.get('year'));
+    });
+    $('load-cancel').addEventListener('click', () => { if (state.abort) state.abort.abort(); show('start'); });
+    $('error-back').addEventListener('click', () => show('start'));
+    // the landing board: a famous game on a loop
+    const art = $('start-board');
+    if (art) {
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      let again = null;
+      const p = BD.player(art, { moves: OPERA, color: 'white', result: 'win', how: 'checkmate' }, {
+        controls: false, speed: 900, at: reduce ? OPERA.length : 0, autoplay: !reduce,
+        onEnd: () => { again = setTimeout(() => { p.show(0, false); p.play(); }, 3500); }
+      });
+      state.hero = { stop: () => { clearTimeout(again); p.pause(); }, restart: () => { if (!reduce) { clearTimeout(again); p.play(); } } };
+    }
+  }
+
+  /* ---------------- fetch + analyse ---------------- */
+  async function run(site, user, year) {
+    show('load');
+    setProgress(0.02, 'Starting');
+    $('load-title').textContent = 'Wrapping ' + user + "'s " + year;
+    state.abort = new AbortController();
+    try {
+      const fetched = await CW.sources[site].fetchYear(user, year, { signal: state.abort.signal, onProgress: onProgress });
+      await crunch(fetched, year);
+      const q = new URLSearchParams({ site: site, user: fetched.user, year: String(year) });
+      history.replaceState(null, '', '?' + q.toString());
+    } catch (err) {
+      if (err.name === 'AbortError') return;
+      console.error(err);
+      $('error-text').textContent = err.user ? err.message : 'Something broke while reading the games: ' + err.message;
+      show('error');
+    }
+  }
+  function onProgress(p) {
+    let f = null;
+    if (p.stage === 'profile') f = 0.04;
+    else if (p.stage === 'games' && p.total) f = 0.05 + 0.75 * (p.done / p.total);
+    else if (p.stage === 'games' && p.count) f = Math.min(0.8, 0.05 + 0.75 * (1 - Math.exp(-p.count / 1500)));
+    else if (p.stage === 'analyse') f = 0.8 + 0.2 * (p.done / p.total);
+    setProgress(f, p.text);
+  }
+  function setProgress(f, text) {
+    if (f != null) $('load-fill').style.width = Math.round(f * 100) + '%';
+    if (text) $('load-text').textContent = text;
+  }
+  async function crunch(fetched, year) {
+    setProgress(0.8, 'Replaying every game');
+    const report = await CW.analyze(fetched, year, { onProgress: onProgress });
+    state.report = report;
+    buildReport(report);
+    startStory(report);
+  }
+
+  /* ---------------- building blocks ---------------- */
+  function card(mood, piece) {
+    const c = h('div', 'card anim ' + mood);
+    if (piece) {
+      const d = h('div', 'deco');
+      d.setAttribute('aria-hidden', 'true');
+      d.style.setProperty('--piece', 'url("' + CW.pieceUrl(piece) + '")');
+      c.appendChild(d);
+    }
+    return c;
+  }
+  function onEnter(c, fn) { const prev = c._enter; c._enter = () => { if (prev) prev(); fn(); }; }
+  function panel(title) {
+    const p = h('div', 'panel interactive');
+    if (title) p.appendChild(h('div', 'panel-title', title));
+    return p;
+  }
+  function tile(label, value, sub, accent) {
+    const t = h('div', 'tile' + (accent ? ' accent' : ''));
+    append(t, h('div', 't-label', label), h('div', 't-value' + (String(value).length > 6 ? ' long' : ''), value), sub ? h('div', 't-sub', sub) : null);
+    return t;
+  }
+  function chips(list) {
+    const row = h('div', 'chips');
+    list.filter(Boolean).forEach(([strong, rest]) => { const c = h('span', 'chip'); c.appendChild(h('b', null, strong)); if (rest) c.appendChild(document.createTextNode(' ' + rest)); row.appendChild(c); });
+    return row;
+  }
+  function gameLink(g, label) {
+    const a = h('a', 'game-link', (label || 'See the game on ' + siteName(g.url && g.url.indexOf('lichess') >= 0 ? 'lichess' : 'chesscom')) + ' ↗');
+    a.href = g.url; a.target = '_blank'; a.rel = 'noopener';
+    return a;
+  }
+  function countUp(node, to) {
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduce) { node.textContent = fmt(to); return; }
+    const t0 = performance.now(), dur = 1100;
+    const step = now => {
+      const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+      node.textContent = fmt(to * e);
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+  const asGame = g => ({ moves: g.san, color: g.color, result: g.result, how: g.how });
+  const perMove = n => Math.max(90, Math.min(700, 9000 / Math.max(1, n)));
+  const boardMs = (g, from) => { const n = g.san.length - (from || 0); return Math.min(24000, Math.max(8000, perMove(n) * n + 3500)); };
+  function gifMeta(R, g, label) {
+    const me = R.user + (g.myPre != null ? ' (' + fmt(g.myPre) + ')' : ''), them = g.opp + (g.oppPre != null ? ' (' + fmt(g.oppPre) + ')' : g.oppRating != null ? ' (' + fmt(g.oppRating) + ')' : '');
+    return {
+      title: g.color === 'white' ? me + ' vs ' + them : them + ' vs ' + me,
+      subtitle: label + ' · ' + capital(g.timeClass) + ' ' + (g.tcLabel || '') + ' · ' + new Date(g.end).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }),
+      footer: 'Chess Wrapped ' + R.year,
+      file: 'chess-wrapped-' + slug(R.user) + '-' + slug(label),
+      font: FONT
+    };
+  }
+  // an autoplaying board inside a story card
+  function storyBoard(c, R, g, label, opts) {
+    opts = opts || {};
+    const slot = h('div', 'board-slot' + (opts.small ? ' sm' : ''));
+    c.appendChild(slot);
+    onEnter(c, () => {
+      c._player = BD.player(slot, asGame(g), Object.assign({ autoplay: true, totalMs: 9000, controls: 'min', gif: gifMeta(R, g, label) }, opts));
+    });
+    c._leave = () => { if (c._player) c._player.stop(); };
+    return slot;
+  }
+  function miniBoard(parent, o) {
+    const m = h('div', 'mini');
+    if (o.tag) m.appendChild(h('div', 'mini-tag' + (o.tagCls ? ' ' + o.tagCls : ''), o.tag));
+    BD.still(m, { moves: o.moves, flip: o.flip, small: true, arrows: o.arrows, label: o.label });
+    if (o.name) m.appendChild(h('div', 'mini-name', o.name));
+    if (o.sub) m.appendChild(h('div', 'mini-sub', o.sub));
+    if (o.line) m.appendChild(h('div', 'mini-line', o.line));
+    parent.appendChild(m);
+    return m;
+  }
+  const lineText = moves => BD.moveText(moves || []);
+  function openingSub(o) { return plural(o.games, 'game') + ' · ' + pct(o.winRate) + ' won' + (o.rating ? ' · ' + signed(o.rating) : ''); }
+  function openingPick(R) {
+    const all = [].concat(R.openings.white.map(o => Object.assign({ color: 'white' }, o)), R.openings.black.map(o => Object.assign({ color: 'black' }, o)))
+      .filter(o => o.games >= 15 && o.line && o.line.length >= 2);
+    const worst = all.filter(o => o.rating < 0).sort((a, b) => a.rating - b.rating)[0] || null;
+    const best = all.filter(o => o.rating > 0).sort((a, b) => b.rating - a.rating)[0] || null;
+    return { worst, best };
+  }
+  function featured(R) {
+    const out = [], seen = new Set();
+    const push = (key, label, g, sub, mood) => { if (!g || !g.san || g.san.length < 2 || seen.has(g.url)) return; seen.add(g.url); out.push({ key, label, g, sub, mood }); };
+    const u = R.biggestUpset, s = R.highestScalp, cb = R.material.biggestComeback, sc = R.mates.showcase, fm = R.fun.fastestMate;
+    if (u) push('upset', 'Biggest upset', u, 'Beat ' + u.opp + ', rated ' + fmt(u.gap) + ' above you (' + fmt(u.oppPre) + ' vs ' + fmt(u.myPre) + ').');
+    if (s) push('scalp', 'Highest-rated win', s, 'Beat ' + s.opp + ' at ' + fmt(s.oppPre) + '.');
+    if (cb) push('comeback', 'Biggest comeback', cb, 'Down ' + cb.down + ' points of material against ' + cb.opp + ', and you still won.');
+    if (sc) push('mate', 'Prettiest checkmate', sc, patternTitle(sc) + ' against ' + sc.opp + ', move ' + moveCount(sc) + '.');
+    if (fm) push('fastest', 'Fastest checkmate', fm, 'Mate in ' + moveCount(fm) + ' moves against ' + fm.opp + '.');
+    if (R.accuracy && R.accuracy.bestWin) { const a = R.accuracy.bestWin; push('clean', 'Cleanest win', a, a.accuracy.toFixed(1) + '% accuracy against ' + a.opp + '.'); }
+    if (R.fun.longestGame) { const l = R.fun.longestGame; push('longest', 'Longest game', l, moveCount(l) + ' moves against ' + l.opp + ', ' + (l.result === 'win' ? 'won' : l.result === 'loss' ? 'lost' : 'drawn') + ' by ' + howWord[l.how] + '.'); }
+    if (R.fun.farthestKing) { const k = R.fun.farthestKing; push('king', 'King walk', k, 'Your king reached the ' + ordinal(k.rank) + ' rank against ' + k.opp + '.'); }
+    if (R.material.worstBlown) { const w = R.material.worstBlown; push('blown', 'The one that got away', w, 'Up ' + w.up + ' points of material against ' + w.opp + ', and it ended in a ' + (w.result === 'loss' ? 'loss' : 'draw') + ' by ' + howWord[w.how] + '.'); }
+    return out;
+  }
+  function patternTitle(g) {
+    const p = (g.patterns || []).slice().sort((a, b) => PATTERN_ORDER.indexOf(a) - PATTERN_ORDER.indexOf(b))[0];
+    return p ? PATTERN[p] : 'Checkmate';
+  }
+  function ordinal(n) { return n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th'); }
+
+  /* ---------------- story ---------------- */
+  function buildCards(R) {
+    const cards = [];
+    const add = (fn, dur) => { cards.push({ fn: fn, dur: dur == null ? 7000 : dur }); };
+    const main = R.classes[0];
+    const series = R.ratingSeries;
+    const yearLabel = R.partialYear ? R.year + ' so far' : String(R.year);
+    const mainColor = R.color.white.games >= R.color.black.games ? 'white' : 'black';
+    const topOpening = R.openings[mainColor][0];
+
+    // 1. hello
+    add(() => {
+      const c = card('m-violet', 'n');
+      append(c, h('div', 'kicker', 'Chess Wrapped ' + R.year),
+        h('h2', 'headline', R.user + ', your ' + R.year + ' in chess is ready.'),
+        rich('sub', [R.partialYear ? 'Every game from January to ' + fmtDate(R.through) + '. ' : 'Every game, January to December. ', 'Let’s look back.']));
+      if (topOpening && topOpening.line && topOpening.line.length >= 2) {
+        const slot = h('div', 'board-slot');
+        BD.still(slot, { moves: topOpening.line, flip: mainColor === 'black', label: 'Your most played position' });
+        append(c, h('div', 'spacer'), slot, h('p', 'sub', 'Your most played position: ' + lineText(topOpening.line) + ', ' + topOpening.name + '.'));
+      } else c.appendChild(h('div', 'spacer'));
+      c.appendChild(h('span', 'pill', 'Tap to begin →'));
+      return c;
+    }, 6000);
+
+    // 2. how much
+    add(() => {
+      const c = card('m-green', 'p');
+      const hero = h('div', 'hero', '0');
+      const cap = R.fun.captured || {};
+      append(c, h('div', 'kicker', 'This year you played'), hero, h('h2', 'headline', R.totals.games === 1 ? 'game of chess.' : 'games of chess.'),
+        rich('sub', ['That’s ', B(fmt(R.totals.hours) + ' hours'), ' at the board across ', B(plural(R.totals.daysPlayed, 'day')), ', about ', B(Math.round(R.totals.perDay)), ' games on each day you played.']),
+        h('div', 'spacer'),
+        append(h('div', 'duo'), tile('Moves you made', fmt(R.totals.myMoves)), tile('Different opponents', fmt(R.totals.opponents)),
+          cap.q != null ? tile('Queens you captured', fmt(cap.q)) : null, R.fun.checks != null ? tile('Checks you gave', fmt(R.fun.checks)) : null));
+      onEnter(c, () => countUp(hero, R.totals.games));
+      return c;
+    });
+
+    // 3. format
+    if (main) add(() => {
+      const c = card('m-amber', 'r');
+      const p = panel('Your games by time control');
+      append(c, h('div', 'kicker', 'Your format'), h('h2', 'headline', main.label + ' was your thing.'),
+        rich('sub', [B(pct(main.share)), ' of your games were ' + main.label.toLowerCase() + ', and your go-to time control was ', B(R.fun.topTc), '.']),
+        h('div', 'spacer'), p);
+      onEnter(c, () => C.classBar(append(p, h('div')).lastChild, R.classes));
+      return c;
+    });
+
+    // 4. rating journey
+    if (series.length && main && main.start != null && main.end != null) add(() => {
+      const c = card('m-blue', 'q');
+      const p = panel('Rating after every game');
+      const fromLow = main.low && main.end - main.low.rating;
+      const head = main.label + ': ' + fmt(main.start) + ' → ' + fmt(main.end);
+      const parts = [];
+      if (main.peak) parts.push('Peak ', B(fmt(main.peak.rating)), ' on ' + fmtDate(main.peak.end) + '. ');
+      if (fromLow >= 75 && main.low.end > (main.peak ? main.peak.end : 0)) parts.push('Since your low of ' + fmt(main.low.rating) + ' on ' + fmtDate(main.low.end) + ' you have climbed ', B(signed(fromLow)), '.');
+      else if (main.change != null) parts.push('That’s ', B(signed(main.change)), ' on the year.');
+      const at = main.allTime;
+      const pctl = main.percentile;
+      append(c, h('div', 'kicker', 'The rating journey'), h('h2', 'headline', head), rich('sub', parts), h('div', 'spacer'), p,
+        chips([
+          main.climb && main.climb.gain >= 40 ? [signed(main.climb.gain), 'biggest climb (' + fmtDate(main.climb.from.end) + ' → ' + fmtDate(main.climb.to.end) + ')'] : null,
+          main.perf ? [fmt(main.perf), 'performance rating'] : null,
+          main.newBest ? ['New', 'all-time best'] : at ? [fmt(at.rating), 'all-time best' + (at.date ? ' (' + new Date(at.date).getFullYear() + ')' : '')] : null,
+          pctl != null && pctl > 0 ? ['Top ' + Math.max(1, Math.round(100 - pctl)) + '%', 'of ' + siteName(R.site) + ' ' + main.label.toLowerCase()] : null
+        ]));
+      onEnter(c, () => C.ratingLines(append(p, h('div')).lastChild, series, { year: R.year, height: 190, peak: true }));
+      return c;
+    }, 11000);
+
+    // 5. months
+    add(() => {
+      const c = card('m-teal', 'b');
+      const bm = R.busiestMonth;
+      const p = panel('Games each month');
+      const perf = R.bestPerfMonth;
+      append(c, h('div', 'kicker', 'Month by month'), h('h2', 'headline', monthName(bm.month) + ' was your busiest month.'),
+        rich('sub', [B(plural(bm.games, 'game')), ', ', pct(bm.games / R.totals.games) + ' of your year. ', bm.delta ? ['Rating that month: ', B(signed(bm.delta)), '. '] : null,
+          perf ? ['Your best month on the board was ', B(monthName(perf.month)), ': you performed at ', B(fmt(perf.perf)), ' in ' + perf.timeClass.toLowerCase() + '.'] : null]),
+        h('div', 'spacer'), p);
+      onEnter(c, () => C.columns(append(p, h('div')).lastChild, monthRows(R, true), { height: 170, label: 'Games each month' }));
+      return c;
+    }, 9000);
+
+    // 6. calendar
+    add(() => {
+      const c = card('m-ink', 'p');
+      const s = R.dayStreak, bd = R.busiestDay;
+      const p = panel('Every day of ' + R.year);
+      append(c, h('div', 'kicker', 'Every day you played'), h('h2', 'headline', plural(R.totals.daysPlayed, 'day') + ' at the board.'),
+        rich('sub', s && s.n > 1 ? ['Longest streak: ', B(s.n + ' days in a row'), ' (' + fmtDay(s.from) + ' to ' + fmtDay(s.to) + '). Busiest: ', B(fmtDay(bd.day)), ' with ' + plural(bd.games, 'game') + '.'] : ['Busiest: ', B(fmtDay(bd.day)), ' with ' + plural(bd.games, 'game') + '.']),
+        h('div', 'spacer'), p);
+      onEnter(c, () => C.calendarMonths(append(p, h('div')).lastChild, R.calendar, R.year, { cols: 3, maxCell: 13 }));
+      return c;
+    }, 10000);
+
+    // 7. best and worst day
+    if (R.bestDay || R.worstDay) add(() => {
+      const c = card('m-rose', 'k');
+      const duo = h('div', 'duo');
+      if (R.bestDay) duo.appendChild(tile('Best day', signed(R.bestDay.delta), fmtDay(R.bestDay.day) + ' · ' + R.bestDay.w + 'W ' + R.bestDay.d + 'D ' + R.bestDay.l + 'L', true));
+      if (R.worstDay) duo.appendChild(tile('Worst day', signed(R.worstDay.delta), fmtDay(R.worstDay.day) + ' · ' + R.worstDay.w + 'W ' + R.worstDay.d + 'D ' + R.worstDay.l + 'L'));
+      const best = R.bestDay;
+      append(c, h('div', 'kicker', 'Highs and lows'), h('h2', 'headline', best ? fmtDay(best.day) + ' was your day.' : 'Some days hurt.'),
+        rich('sub', best ? ['You gained ', B(signed(best.delta) + ' rating'), ' in ' + plural(best.games, 'game') + '. ', R.worstDay ? 'And then there was ' + fmtDay(R.worstDay.day) + '.' : ''] : ['Rating changes, added up across every time control you played that day.']),
+        h('div', 'spacer'), duo, h('p', 'sub', 'Rating change added up across all time controls that day.'));
+      return c;
+    });
+
+    // 8. when you play
+    add(() => {
+      const c = card('m-violet', 'b');
+      const parts = R.dayParts.slice().sort((a, b) => b.games - a.games);
+      const top = parts[0];
+      const ranked = R.dayParts.filter(x => x.games >= 25).sort((a, b) => b.winRate - a.winRate);
+      const byRating = R.dayParts.filter(x => x.games >= 40).sort((a, b) => b.rating - a.rating);
+      const peakHour = R.hours.slice().sort((a, b) => b.games - a.games)[0];
+      const p = panel('Games by hour you started them');
+      append(c, h('div', 'kicker', 'When you play'), h('h2', 'headline', top.label + ' is your time.'),
+        rich('sub', [B(pct(top.share)), ' of your games started ' + top.hint + ', most of all around ', B(C.hourLabel(peakHour.hour)), '. ',
+          ranked.length > 1 ? 'You win most in the ' + ranked[0].label.toLowerCase() + ' (' + pct(ranked[0].winRate) + ').' : '']),
+        h('div', 'spacer'), p);
+      if (byRating.length >= 2 && byRating[0].rating > 0 && byRating[byRating.length - 1].rating < 0) {
+        const b = byRating[0], w = byRating[byRating.length - 1];
+        c.appendChild(append(h('div', 'duo'), tile('Best hours for rating', signed(b.rating), b.label + ' · ' + plural(b.games, 'game'), true), tile('Worst hours for rating', signed(w.rating), w.label + ' · ' + plural(w.games, 'game'))));
+      }
+      onEnter(c, () => C.columns(append(p, h('div')).lastChild, R.hours.map(x => ({
+        label: x.hour % 6 === 0 ? C.hourLabel(x.hour) : '', title: C.hourLabel(x.hour), value: x.games,
+        tip: [{ value: fmt(x.games), label: 'games' }, { value: pct(x.games ? x.w / x.games : null), label: 'won' }, { value: signed(x.rating || 0), label: 'rating' }]
+      })), { height: 130, label: 'Games by hour' }));
+      return c;
+    }, 9000);
+
+    // 9. results and how games end
+    add(() => {
+      const c = card('m-blue', 'K');
+      const w = R.how.win, l = R.how.loss;
+      const p = panel('Every result');
+      const lines = (o, map) => map.filter(([k]) => o[k]).map(([k, label]) => fmt(o[k]) + ' ' + label).join(' · ');
+      const flagHeavy = (w.timeout || 0) >= (w.checkmate || 0);
+      append(c, h('div', 'kicker', 'Wins, draws, losses'), h('div', 'hero sm', pct(R.totals.winRate)), h('h2', 'headline', 'of your games were wins.'),
+        rich('sub', ['As White you won ', B(pct(R.color.white.winRate)), '; as Black, ', B(pct(R.color.black.winRate)), '. ',
+          flagHeavy ? fmt(w.timeout || 0) + ' wins came on the clock, ' + fmt(w.checkmate || 0) + ' by checkmate.' : fmt(w.checkmate || 0) + ' wins were checkmates.']),
+        h('div', 'spacer'), p,
+        append(h('div', 'duo'),
+          tile('How you won', fmt(R.totals.w), lines(w, [['checkmate', 'checkmate'], ['timeout', 'on time'], ['resign', 'resigned'], ['abandon', 'abandoned']])),
+          tile('How you lost', fmt(R.totals.l), lines(l, [['checkmate', 'checkmated'], ['timeout', 'flagged'], ['resign', 'resigned'], ['abandon', 'abandoned']]))));
+      onEnter(c, () => C.wdlBar(append(p, h('div')).lastChild, R.totals));
+      return c;
+    }, 8000);
+
+    // 10. rivals
+    add(() => {
+      const c = card('m-fuchsia', 'n');
+      const repeats = R.opponents.filter(o => o.games >= 2).slice(0, 5);
+      const list = h('ol', 'rank-list');
+      repeats.forEach(o => {
+        const li = h('li');
+        const name = h('span', 'rl-name', o.name);
+        name.appendChild(h('span', 'rl-sub', plural(o.games, 'game')));
+        append(li, name, h('span', 'rl-val', o.w + '-' + o.d + '-' + o.l));
+        list.appendChild(li);
+      });
+      const strangers = R.oneAndDone / Math.max(1, R.totals.opponents);
+      if (repeats.length && repeats[0].games >= 4) {
+        append(c, h('div', 'kicker', 'Your top opponents'), h('h2', 'headline', 'You and ' + repeats[0].name + ' have history.'),
+          rich('sub', [B(plural(repeats[0].games, 'game')), ' against each other this year. Your record: ', B(repeats[0].w + '-' + repeats[0].d + '-' + repeats[0].l), ' (W-D-L).']),
+          h('div', 'spacer'), list);
+      } else {
+        append(c, h('div', 'kicker', 'Your opponents'), h('h2', 'headline', fmt(R.totals.opponents) + ' opponents. Almost all strangers.'),
+          rich('sub', [B(pct(strangers)), ' of them you played exactly once. ', repeats.length ? 'The few you saw again:' : '']),
+          h('div', 'spacer'), repeats.length ? list : null);
+      }
+      return c;
+    }, 8000);
+
+    // 11. nemesis and victim
+    if (R.nemesis || R.victim) add(() => {
+      const c = card('m-rose', 'q');
+      const duo = h('div', 'duo');
+      if (R.nemesis) duo.appendChild(tile('Your nemesis', R.nemesis.name, 'You went ' + R.nemesis.w + '-' + R.nemesis.d + '-' + R.nemesis.l + ' (W-D-L)'));
+      if (R.victim) duo.appendChild(tile('Your favourite opponent', R.victim.name, 'You went ' + R.victim.w + '-' + R.victim.d + '-' + R.victim.l + ' (W-D-L)', true));
+      append(c, h('div', 'kicker', 'Rivalries'), h('h2', 'headline', R.nemesis ? R.nemesis.name + ' had your number.' : R.victim.name + ' could not solve you.'),
+        rich('sub', ['Among players you met at least three times.']), h('div', 'spacer'), duo);
+      return c;
+    });
+
+    // 12. openings on the board
+    const tw = R.openings.white.find(o => o.line && o.line.length >= 2), tb = R.openings.black.find(o => o.line && o.line.length >= 2);
+    if (tw || tb) add(() => {
+      const c = card('m-teal', 'B');
+      const fm = R.firstMoves[0];
+      const top = (R.openings.white[0] || R.openings.black[0]);
+      const duo = h('div', 'board-duo');
+      if (tw) miniBoard(duo, { tag: 'As White', moves: tw.line, name: tw.name, sub: openingSub(tw), line: lineText(tw.line) });
+      if (tb) miniBoard(duo, { tag: 'As Black', moves: tb.line, flip: true, name: tb.name, sub: openingSub(tb), line: lineText(tb.line) });
+      append(c, h('div', 'kicker', 'Your openings'), h('h2', 'headline', 'The ' + top.name + ' was on repeat.'),
+        rich('sub', fm ? ['You opened with ', B('1.' + fm.move), ' in ' + pct(fm.share) + ' of your White games. Your most played positions:'] : ['Your most played positions:']),
+        h('div', 'spacer'), duo);
+      return c;
+    }, 10000);
+
+    // 13. openings in rating points
+    const op = openingPick(R);
+    if (op.worst || op.best) add(() => {
+      const c = card('m-amber', 'b');
+      const duo = h('div', 'board-duo');
+      if (op.best) miniBoard(duo, { tag: 'Paid off', tagCls: 'good', moves: op.best.line, flip: op.best.color === 'black', name: op.best.name, sub: openingSub(op.best), line: lineText(op.best.line) });
+      if (op.worst) miniBoard(duo, { tag: 'Cost you', tagCls: 'bad', moves: op.worst.line, flip: op.worst.color === 'black', name: op.worst.name, sub: openingSub(op.worst), line: lineText(op.worst.line) });
+      append(c, h('div', 'kicker', 'Openings, in rating points'),
+        h('h2', 'headline', op.worst ? 'The ' + op.worst.name + ' cost you ' + fmt(-op.worst.rating) + ' points.' : 'The ' + op.best.name + ' paid off: ' + signed(op.best.rating) + '.'),
+        rich('sub', ['Rating won or lost in the games that reached each opening, with the position you usually got.']),
+        h('div', 'spacer'), duo);
+      return c;
+    }, 10000);
+
+    // 14. streaks
+    if (R.streaks.win) add(() => {
+      const c = card('m-green', 'P');
+      const s = R.streaks;
+      append(c, h('div', 'kicker', 'On a roll'), h('div', 'hero', String(s.win.n)), h('h2', 'headline', 'wins in a row.'),
+        rich('sub', ['Your longest winning streak, ' + (fmtDate(s.win.from) === fmtDate(s.win.to) ? 'all on ' + fmtDate(s.win.from) : 'from ' + fmtDate(s.win.from) + ' to ' + fmtDate(s.win.to)) + '.']),
+        h('div', 'spacer'),
+        append(h('div', 'duo'),
+          s.loss ? tile('Longest losing streak', String(s.loss.n), 'We do not talk about ' + fmtDate(s.loss.from) + '.') : null,
+          R.dayStreak ? tile('Days in a row', String(R.dayStreak.n), fmtDay(R.dayStreak.from) + ' to ' + fmtDay(R.dayStreak.to), true) : null));
+      return c;
+    });
+
+    // 15. giant killer, on the board
+    const up = R.biggestUpset || R.highestScalp;
+    if (up && up.san) add(() => {
+      const c = card('m-violet', 'k');
+      const s = R.highestScalp;
+      append(c, h('div', 'kicker', 'Giant killer'),
+        h('h2', 'headline', R.biggestUpset ? 'You beat ' + up.opp + ', rated ' + fmt(up.gap) + ' points above you.' : 'Your best scalp: ' + up.opp + '.'),
+        rich('sub', ['They were ', B(fmt(up.oppPre)), ', you were ', B(fmt(up.myPre)), '. ' + capital(up.timeClass) + ', ' + fmtDate(up.end) + ', won by ' + howWord[up.how] + '.',
+          s && s.url !== up.url ? ' Your highest-rated win: ' + s.opp + ' (' + fmt(s.oppPre) + ').' : '']));
+      storyBoard(c, R, up, R.biggestUpset ? 'Biggest upset' : 'Highest-rated win');
+      c.appendChild(append(h('div', 'link-row'), gameLink(up)));
+      return c;
+    }, boardMs(up));
+
+    // 16. comeback, on the board
+    const cb = R.material.biggestComeback;
+    if (cb && cb.san) add(() => {
+      const c = card('m-rose', 'R');
+      const m = R.material;
+      append(c, h('div', 'kicker', 'Never over'),
+        h('h2', 'headline', plural(m.comebacks, 'win') + ' from a lost position.'),
+        rich('sub', ['Your wildest: down ', B(cb.down + ' points of material'), ' against ' + cb.opp + ', and you still won by ' + howWord[cb.how] + '. ', m.blown ? 'The flip side: ' + fmt(m.blown) + ' games not won from a rook up.' : '']));
+      storyBoard(c, R, cb, 'Biggest comeback');
+      c.appendChild(append(h('div', 'link-row'), gameLink(cb)));
+      return c;
+    }, boardMs(cb));
+
+    // 17. checkmates
+    const sc = R.mates && R.mates.showcase;
+    if (R.mates && R.mates.given >= 3 && sc) add(() => {
+      const c = card('m-fuchsia', 'Q');
+      const pats = Object.keys(R.mates.patterns).sort((a, b) => R.mates.patterns[b] - R.mates.patterns[a]);
+      const from = Math.max(0, sc.san.length - 10);
+      append(c, h('div', 'kicker', 'Checkmate gallery'), h('h2', 'headline', 'You delivered ' + plural(R.mates.given, 'checkmate') + '.'),
+        rich('sub', [R.fun.mateBy[0] ? ['Your favourite finisher: the ', B(R.fun.mateBy[0].name.toLowerCase()), ' (' + R.fun.mateBy[0].n + '). '] : null, 'The prettiest: ', B(patternTitle(sc).toLowerCase()), ' against ' + sc.opp + '.']),
+        pats.length ? chips(pats.slice(0, 4).map(p => [fmt(R.mates.patterns[p]), PATTERN_SHORT[p]])) : null);
+      storyBoard(c, R, sc, 'Prettiest checkmate', { from: from, at: from, totalMs: 6000, small: true });
+      return c;
+    }, boardMs(sc, Math.max(0, sc ? sc.san.length - 10 : 0)));
+
+    // 18. fastest checkmate, on the board
+    const fm = R.fun.fastestMate;
+    if (fm && fm.san) add(() => {
+      const c = card('m-teal', 'N');
+      const lg = R.fun.longestGame;
+      append(c, h('div', 'kicker', 'Quickest kill'), h('h2', 'headline', 'Mate in ' + moveCount(fm) + ' moves.'),
+        rich('sub', ['Your fastest checkmate, against ', B(fm.opp), ' on ' + fmtDate(fm.end) + '. ', lg ? 'Your longest game went ' + moveCount(lg) + ' moves, against ' + lg.opp + '.' : '']));
+      storyBoard(c, R, fm, 'Fastest checkmate');
+      c.appendChild(append(h('div', 'link-row'), gameLink(fm)));
+      return c;
+    }, boardMs(fm));
+
+    // 19. clock
+    if (R.clock.clocked >= 20) add(() => {
+      const c = card('m-amber', 'p');
+      const k = R.clock, scr = k.scrambles;
+      append(c, h('div', 'kicker', 'The clock'),
+        h('h2', 'headline', scr.games ? 'In ' + plural(scr.games, 'time scramble') + ' you went ' + scr.w + '-' + scr.d + '-' + scr.l + '.' : 'Barely any time scrambles.'),
+        rich('sub', ['A scramble is a game where both clocks ended nearly empty. ', 'You flagged ', B(fmt(k.flagged)), ' opponents and got flagged ', B(fmt(k.gotFlagged)), ' times.']),
+        h('div', 'spacer'),
+        append(h('div', 'duo'),
+          tile('Clock left when you win', pct(k.avgClockLeftWin), 'of your starting time, on average', true),
+          tile('Clock left when you lose', pct(k.avgClockLeftLoss), 'of your starting time, on average')));
+      return c;
+    });
+
+    // 20. fun facts
+    add(() => {
+      const c = card('m-ink', 'N');
+      const f = R.fun;
+      const grid = h('div', 'duo');
+      grid.appendChild(tile('En passant', f.enPassant ? f.enPassant + '×' : 'None', f.enPassant ? 'Holy hell.' : 'Look it up.'));
+      grid.appendChild(tile('Promotions', fmt(f.promotions), f.underpromotions ? f.underpromotions + ' underpromotions' + (f.underpromotionPieces.r ? ', ' + f.underpromotionPieces.r + ' to a rook' : '') : 'All queens'));
+      if (f.castledShare != null) grid.appendChild(tile('Castled', pct(f.castledShare), 'of games, around move ' + Math.round(f.avgCastleMove)));
+      if (f.captured) grid.appendChild(tile('Pieces captured', fmt(f.captured.p + f.captured.n + f.captured.b + f.captured.r + f.captured.q), fmt(f.captured.p) + ' pawns, ' + fmt(f.captured.q) + ' queens'));
+      if (f.farthestKing) grid.appendChild(tile('King walk', ordinal(f.farthestKing.rank) + ' rank', 'vs ' + f.farthestKing.opp + ', ' + fmtDate(f.farthestKing.end)));
+      if (R.queens && R.queens.traded.games >= 20) grid.appendChild(tile('Queens off early', pct(R.queens.traded.winRate), 'win rate in ' + plural(R.queens.traded.games, 'game') + ' (' + pct(R.queens.kept.winRate) + ' with queens on)'));
+      append(c, h('div', 'kicker', 'Odds and ends'), h('h2', 'headline', 'The fine print of your year.'), h('div', 'spacer'), grid);
+      return c;
+    }, 9000);
+
+    // 21. accuracy
+    if (R.accuracy && R.accuracy.n >= 10) add(() => {
+      const c = card('m-blue', 'b');
+      const a = R.accuracy, an = R.analysis;
+      append(c, h('div', 'kicker', 'Accuracy'), h('div', 'hero sm', a.avg.toFixed(1) + '%'), h('h2', 'headline', 'average accuracy.'),
+        rich('sub', ['Across the ', B(fmt(a.n)), ' games the site analysed. ', a.oppAvg ? 'Your opponents averaged ' + a.oppAvg.toFixed(1) + '%.' : '']),
+        h('div', 'spacer'),
+        append(h('div', 'duo'),
+          a.bestWin ? tile('Cleanest win', a.bestWin.accuracy.toFixed(1) + '%', 'vs ' + a.bestWin.opp + ', ' + fmtDate(a.bestWin.end), true) : null,
+          a.win != null && a.loss != null ? tile('Wins vs losses', a.win.toFixed(0) + ' / ' + a.loss.toFixed(0), 'average accuracy in each') : null,
+          an && an.n >= 10 ? tile('Blunders per game', (an.blunder / an.n).toFixed(2), plural(an.blunderFree, 'game') + ' with none') : null,
+          an && an.n >= 10 && an.acpl != null ? tile('Average centipawn loss', fmt(an.acpl), 'lower is better') : null));
+      return c;
+    });
+
+    // 22. sessions
+    if (R.sessions.longest && R.sessions.longest.games >= 5) add(() => {
+      const c = card('m-teal', 'n');
+      const s = R.sessions, L = s.longest;
+      append(c, h('div', 'kicker', 'One more game'),
+        h('h2', 'headline', 'Your longest sitting: ' + plural(L.games, 'game') + ' in ' + duration(L.minutes) + '.'),
+        rich('sub', [fmtDate(L.start) + '. You went ' + L.w + '-' + L.d + '-' + L.l + ' (W-D-L), ' + signed(L.delta) + ' rating. Across the year you played ', B(plural(s.count, 'session')), ', about ' + s.avgGames.toFixed(1) + ' games each.']),
+        h('div', 'spacer'),
+        append(h('div', 'duo'),
+          tile('Right after a win', pct(s.afterWin.winRate), 'win rate · ' + signed(s.afterWin.rating) + ' rating'),
+          tile('Right after a loss', pct(s.afterLoss.winRate), 'win rate · ' + signed(s.afterLoss.rating) + ' rating')));
+      return c;
+    });
+
+    // 23. persona
+    if (R.persona) add(() => {
+      const c = card('m-fuchsia', 'q');
+      const pills = h('div', 'chips');
+      R.persona.traits.forEach(t => pills.appendChild(h('span', 'chip', t)));
+      append(c, h('div', 'kicker', 'Your chess personality'), h('div', 'hero sm', R.persona.title), h('p', 'sub', R.persona.line),
+        h('div', 'spacer'), R.persona.traits.length ? h('div', 'kicker', 'Also a little bit of') : null, pills);
+      return c;
+    }, 8000);
+
+    // 24. coach notes
+    if (R.insights.length && !(window.CW_NOTES && window.CW_NOTES.replaceCoach)) add(() => {
+      const c = card('m-ink', 'K');
+      append(c, h('div', 'kicker', 'Coach’s notes'), h('h2', 'headline', 'Three things your games say.'));
+      pickNotes(R.insights, 3).forEach(n => {
+        const box = h('div', 'note-card');
+        append(box, h('span', 'note-tag', n.kind === 'leak' ? 'Fix this' : n.kind === 'tip' ? 'Try this' : 'Keep this'), h('h3', null, n.title), h('p', null, n.body));
+        c.appendChild(box);
+      });
+      return c;
+    }, 16000);
+
+    // 25. personal notes (only on a snapshot page that ships a notes file)
+    const notes = window.CW_NOTES;
+    if (notes && notes.slides) notes.slides.forEach(s => add(() => {
+      const c = card(s.mood || 'm-ink', /^[KQRBNPkqrbnp]$/.test(s.piece || '') ? s.piece : 'N');
+      append(c, h('div', 'kicker', s.kicker || notes.title || 'Notes'), h('h2', 'headline', s.title || ''));
+      if (s.stat) append(c, h('div', 'hero sm', s.stat.value), h('p', 'sub', s.stat.label));
+      if (s.html) { const b = h('div', 'notes-html'); b.innerHTML = s.html; c.appendChild(b); } // owner-written notes file
+      if (s.board) {
+        c.appendChild(h('div', 'spacer'));
+        const slot = h('div', 'board-slot sm');
+        c.appendChild(slot);
+        if (s.board.animate) {
+          onEnter(c, () => { c._player = BD.player(slot, { moves: s.board.moves, color: s.board.flip ? 'black' : 'white' }, { autoplay: true, speed: s.board.speed || 1100, controls: 'min', from: s.board.from || 0, at: s.board.from || 0 }); });
+          c._leave = () => { if (c._player) c._player.stop(); };
+        } else {
+          BD.still(slot, { moves: s.board.moves, flip: s.board.flip, arrows: (s.board.arrows || []).map(a => ({ from: a.slice(0, 2), to: a.slice(2, 4), bad: a[4] === '!' })) });
+        }
+        if (s.board.caption) c.appendChild(h('p', 'mini-line', s.board.caption));
+      }
+      return c;
+    }, s.ms || 14000));
+
+    // 26. the end
+    add(() => {
+      const c = card('m-violet', 'n');
+      const grid = h('div', 'duo');
+      grid.appendChild(tile('Games', fmt(R.totals.games)));
+      grid.appendChild(tile('Hours', fmt(R.totals.hours)));
+      if (main) grid.appendChild(tile('Top format', main.label));
+      if (main && main.peak) grid.appendChild(tile('Peak ' + main.label.toLowerCase(), fmt(main.peak.rating), null, true));
+      if (R.openings.white[0]) grid.appendChild(tile('Top opening', R.openings.white[0].name));
+      grid.appendChild(tile('Win rate', pct(R.totals.winRate)));
+      const btns = h('div', 'cta-row');
+      const dl = h('button', 'btn-primary', 'Save image');
+      dl.addEventListener('click', ev => { ev.stopPropagation(); saveShareImage(R, dl); });
+      const rep = h('button', 'btn-ghost', 'Full report');
+      rep.addEventListener('click', ev => { ev.stopPropagation(); openReport(); });
+      const again = h('button', 'btn-ghost', 'Replay');
+      again.addEventListener('click', ev => { ev.stopPropagation(); go(0); });
+      append(btns, dl, rep, again);
+      append(c, h('div', 'kicker', yearLabel + ' · ' + siteName(R.site)), h('h2', 'headline', R.user + '’s year in chess'),
+        R.persona ? h('span', 'pill', R.persona.title) : null, grid, h('div', 'spacer'), btns);
+      return c;
+    }, 0);
+    return cards;
+  }
+
+  function pickNotes(list, n) {
+    // lead with the biggest fix, keep one strength if there is one
+    const leaks = list.filter(x => x.kind !== 'strength'), good = list.filter(x => x.kind === 'strength');
+    const out = leaks.slice(0, good.length ? n - 1 : n).concat(good.slice(0, 1));
+    return out.length < n ? out.concat(list.filter(x => out.indexOf(x) < 0).slice(0, n - out.length)) : out;
+  }
+  function openingRows(list) {
+    return list.map(o => ({
+      label: o.name, value: o.games, sub: pct(o.winRate) + ' won', display: fmt(o.games),
+      tip: [{ value: fmt(o.games), label: 'games' }, { value: o.w + 'W ' + o.d + 'D ' + o.l + 'L', label: '' }, { value: pct(o.winRate), label: 'won' }, o.rating ? { value: signed(o.rating), label: 'rating' } : null]
+        .concat(o.topVariation && o.topVariation !== o.name ? [{ value: '', label: 'Most often: ' + o.topVariation }] : []).filter(Boolean)
+    }));
+  }
+  function monthRows(R, short) {
+    const last = R.partialYear ? new Date(R.through).getMonth() : 11;
+    return R.months.slice(0, last + 1).map(m => ({
+      label: short ? C.MONTHS[m.month][0] : C.MONTHS[m.month], title: monthName(m.month), value: m.games,
+      highlight: m === R.busiestMonth ? fmt(m.games) : null,
+      tip: [{ value: fmt(m.games), label: 'games' }, { value: m.w + 'W ' + m.d + 'D ' + m.l + 'L', label: '' }, { value: signed(m.delta), label: 'rating' }].concat(m.perf ? [{ value: fmt(m.perf), label: 'performance' }] : [])
+    }));
+  }
+
+  function startStory(R) {
+    state.cards = buildCards(R);
+    const bars = $('story-bars');
+    bars.textContent = '';
+    state.cards.forEach(() => bars.appendChild(append(h('div'), h('i'))));
+    const who = $('story-who');
+    who.textContent = '';
+    if (R.avatar) { const img = h('img'); img.src = R.avatar; img.alt = ''; who.appendChild(img); }
+    who.appendChild(document.createTextNode(R.user + ' · ' + R.year));
+    state.paused = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    updatePauseBtn();
+    show('story');
+    go(0);
+  }
+  function leaveCard() {
+    if (state.current && state.current._leave) state.current._leave();
+    state.current = null;
+  }
+  function go(i) {
+    if (i < 0) i = 0;
+    if (i >= state.cards.length) { openReport(); return; }
+    leaveCard();
+    state.idx = i;
+    const holder = $('story-card');
+    holder.textContent = '';
+    C.hideTip();
+    const spec = state.cards[i];
+    const c = spec.fn();
+    state.current = c;
+    holder.appendChild(c);
+    requestAnimationFrame(() => { if (c._enter && state.current === c) c._enter(); });
+    [...$('story-bars').children].forEach((b, k) => { b.classList.toggle('done', k < i); b.firstChild.style.width = k < i ? '100%' : '0'; });
+    state.elapsed = 0;
+    state.last = performance.now();
+    holder.setAttribute('aria-label', 'Card ' + (i + 1) + ' of ' + state.cards.length);
+    loop();
+  }
+  function loop() {
+    cancelAnimationFrame(state.timer);
+    const spec = state.cards[state.idx];
+    const bar = $('story-bars').children[state.idx];
+    const step = now => {
+      if ($('view-story').hidden) return;
+      const dt = now - state.last; state.last = now;
+      if (!state.paused && !state.holding && spec.dur) state.elapsed += dt;
+      if (bar) bar.firstChild.style.width = spec.dur ? Math.min(100, state.elapsed / spec.dur * 100) + '%' : '100%';
+      if (spec.dur && state.elapsed >= spec.dur) { go(state.idx + 1); return; }
+      state.timer = requestAnimationFrame(step);
+    };
+    state.timer = requestAnimationFrame(step);
+  }
+  function updatePauseBtn() {
+    const b = $('story-pause');
+    b.innerHTML = state.paused ? '&#9654;&#xFE0E;' : '&#10074;&#10074;';
+    b.setAttribute('aria-label', state.paused ? 'Play' : 'Pause');
+  }
+  function initStoryControls() {
+    $('story-next').addEventListener('click', () => { if (!state.suppress) go(state.idx + 1); state.suppress = false; });
+    $('story-prev').addEventListener('click', () => { if (!state.suppress) go(state.idx - 1); state.suppress = false; });
+    $('story-pause').addEventListener('click', () => { state.paused = !state.paused; updatePauseBtn(); });
+    $('story-close').addEventListener('click', openReport);
+    let holdT = null;
+    const story = document.querySelector('.story');
+    story.addEventListener('pointerdown', ev => {
+      if (ev.target.closest('.panel, a, button, .icon-btn, .cwb-player, input')) return;
+      holdT = setTimeout(() => { state.holding = true; state.suppress = true; }, 220);
+    });
+    const release = () => { clearTimeout(holdT); state.holding = false; };
+    story.addEventListener('pointerup', release);
+    story.addEventListener('pointercancel', release);
+    story.addEventListener('pointerleave', release);
+    // pause while reading a chart
+    story.addEventListener('pointerover', ev => { if (ev.target.closest('.panel')) state.holding = true; });
+    story.addEventListener('pointerout', ev => { if (ev.target.closest('.panel') && !(ev.relatedTarget && ev.relatedTarget.closest && ev.relatedTarget.closest('.panel'))) state.holding = false; });
+    document.addEventListener('keydown', ev => {
+      if ($('view-story').hidden) return;
+      if (ev.target.closest && ev.target.closest('svg, input, select, .cwb')) return;
+      if (ev.key === 'ArrowRight' || ev.key === ' ') { ev.preventDefault(); go(state.idx + 1); }
+      else if (ev.key === 'ArrowLeft') { ev.preventDefault(); go(state.idx - 1); }
+      else if (ev.key === 'p' || ev.key === 'P') { state.paused = !state.paused; updatePauseBtn(); }
+      else if (ev.key === 'Escape') openReport();
+    });
+  }
+  function openReport() {
+    cancelAnimationFrame(state.timer);
+    leaveCard();
+    show('report');
+    // charts measure their container, so draw them once the report is visible
+    requestAnimationFrame(() => (state.reportDraw || []).forEach(f => f()));
+  }
+
+  /* ---------------- full report ---------------- */
+  function rcard(cls, title, sub) {
+    const c = h('section', 'r-card ' + (cls || ''));
+    c.appendChild(h('h3', 'r-title', title));
+    if (sub) c.appendChild(h('p', 'r-sub', sub));
+    return c;
+  }
+  function section(grid, nav, id, title, sub) {
+    const s = h('div', 'r-section');
+    s.id = 'r-' + id;
+    append(s, h('h2', null, title), sub ? h('p', null, sub) : null);
+    grid.appendChild(s);
+    const a = h('a', null, title);
+    a.href = '#r-' + id;
+    nav.appendChild(a);
+  }
+  function stat(label, value, sub, hero) {
+    const s = h('div', 'stat' + (hero ? ' hero-stat' : ''));
+    append(s, h('div', 's-label', label), h('div', 's-value', value), sub ? h('div', 's-sub', sub) : null);
+    return s;
+  }
+  function kv(pairs) {
+    const dl = h('dl', 'kv');
+    pairs.filter(Boolean).forEach(([k, v]) => append(dl, h('dt', null, k), h('dd', null, v)));
+    return dl;
+  }
+  function chartSlot(parent, draw) {
+    const slot = h('div');
+    parent.appendChild(slot);
+    state.reportDraw.push(() => draw(slot));
+    return slot;
+  }
+
+  function buildReport(R) {
+    const root = $('report');
+    root.textContent = '';
+    state.reportDraw = [];
+    const main = R.classes[0];
+
+    // header
+    const head = h('header', 'r-head');
+    const id = h('div', 'r-id');
+    if (R.avatar) { const img = h('img'); img.src = R.avatar; img.alt = ''; id.appendChild(img); }
+    const idt = h('div');
+    append(idt, h('h1', null, R.user + '’s ' + R.year + ' in chess'),
+      h('p', null, siteName(R.site) + ' · ' + (R.partialYear ? 'January to ' + fmtDate(R.through) : 'the full year') + ' · ' + plural(R.totals.games, 'game') + (R.tz ? ' · times in ' + R.tz : '')));
+    id.appendChild(idt);
+    const acts = h('div', 'r-actions');
+    const b1 = h('button', 'btn-primary', 'Replay the story'); b1.addEventListener('click', () => { show('story'); go(0); });
+    const b2 = h('button', 'btn-ghost', 'Save share image'); b2.addEventListener('click', () => saveShareImage(R, b2));
+    const b3 = h('button', 'btn-ghost', 'Copy link'); b3.addEventListener('click', copyLink);
+    const b4 = h('button', 'btn-ghost', 'Another player'); b4.addEventListener('click', () => { history.replaceState(null, '', location.pathname); show('start'); });
+    append(acts, b1, b2, window.CW_SNAPSHOT ? null : b3, window.CW_SNAPSHOT ? null : b4);
+    append(head, id, acts);
+    root.appendChild(head);
+    const nav = h('nav', 'r-nav');
+    nav.setAttribute('aria-label', 'Report sections');
+    root.appendChild(nav);
+
+    const grid = h('div', 'r-grid');
+    root.appendChild(grid);
+
+    /* overview */
+    section(grid, nav, 'overview', 'Overview');
+    const ov = rcard('', 'The year at a glance');
+    append(ov, append(h('div', 'tiles'),
+      stat('Games', fmt(R.totals.games), R.totals.w + 'W ' + R.totals.d + 'D ' + R.totals.l + 'L', true),
+      stat('Win rate', pct(R.totals.winRate), 'score ' + pct(R.totals.score) + ' (draws count half)'),
+      stat('Hours played', fmt(R.totals.hours), 'live games'),
+      stat('Days played', fmt(R.totals.daysPlayed), Math.round(R.totals.perDay) + ' games a day when you played'),
+      stat('Opponents', fmt(R.totals.opponents), pct(R.oneAndDone / Math.max(1, R.totals.opponents)) + ' played once'),
+      stat('Moves made', fmt(R.totals.myMoves), 'about ' + Math.round(R.fun.avgMoves) + ' a game')));
+    grid.appendChild(ov);
+    const tcCard = rcard('half', 'What you played', 'Share of games by time control.');
+    chartSlot(tcCard, slot => C.classBar(slot, R.classes));
+    tcCard.appendChild(C.table(['Time control', 'Games', 'Share', 'Win rate', 'Hours', 'Usual clock'], R.classes.map(c => [c.label, fmt(c.games), pct(c.share), pct(c.winRate), fmt(c.hours), c.topTc])));
+    grid.appendChild(tcCard);
+    const resCard = rcard('half', 'Results', 'Wins, draws and losses, then by colour.');
+    chartSlot(resCard, slot => C.wdlBar(slot, R.totals));
+    resCard.appendChild(kv([
+      ['As White', R.color.white.w + 'W ' + R.color.white.d + 'D ' + R.color.white.l + 'L · ' + pct(R.color.white.winRate)],
+      ['As Black', R.color.black.w + 'W ' + R.color.black.d + 'D ' + R.color.black.l + 'L · ' + pct(R.color.black.winRate)],
+      R.expected ? ['Score vs Elo expectation', pct(R.expected.score) + ' vs ' + pct(R.expected.expected)] : null
+    ]));
+    grid.appendChild(resCard);
+
+    /* rating */
+    section(grid, nav, 'rating', 'Rating', 'After every rated game, per time control.');
+    if (R.ratingSeries.length) {
+      const rc = rcard('', 'Rating over the year', 'Your rating after every rated game' + (R.ratingSeries.some(s => s.points.length > 1000) ? ' (daily close)' : '') + '. Hover or focus the chart and use the arrow keys to step through days.');
+      chartSlot(rc, slot => C.ratingLines(slot, R.ratingSeries, { year: R.year, height: 300, peak: true }));
+      rc.appendChild(C.table(['Time control', 'Games', 'Start', 'End', 'Change', 'Peak', 'Low', 'Performance', 'All-time best'], R.classes.map(c => [c.label, fmt(c.games), fmt(c.start), fmt(c.end), c.change != null ? signed(c.change) : '', c.peak ? fmt(c.peak.rating) + ' (' + fmtDate(c.peak.end) + ')' : '', c.low ? fmt(c.low.rating) + ' (' + fmtDate(c.low.end) + ')' : '', c.perf ? fmt(c.perf) : '', c.allTime ? fmt(c.allTime.rating) + (c.allTime.date ? ' (' + new Date(c.allTime.date).getFullYear() + ')' : '') : ''])));
+      grid.appendChild(rc);
+    }
+    const rk = rcard('half', 'Climbs, slides and performance', 'Performance rating = average opponent rating before the game, plus 400 × (wins − losses) ÷ games. Rated games against people only.');
+    rk.appendChild(kv([].concat(...R.classes.filter(c => c.games >= 10).map(c => [
+      c.climb ? [c.label + ': biggest climb', signed(c.climb.gain) + ' (' + fmt(c.climb.from.rating) + ' ' + fmtDate(c.climb.from.end) + ' → ' + fmt(c.climb.to.rating) + ' ' + fmtDate(c.climb.to.end) + ')'] : null,
+      c.slide ? [c.label + ': biggest slide', signed(-c.slide.drop) + ' (' + fmtDate(c.slide.from.end) + ' → ' + fmtDate(c.slide.to.end) + ')'] : null,
+      c.perf ? [c.label + ': performance', fmt(c.perf)] : null,
+      c.allTime ? [c.label + ': all-time best', c.newBest ? fmt(c.allTime.rating) + ', set this year' : fmt(c.allTime.rating) + (c.allTime.date ? ' (' + fmtDate(c.allTime.date) + ' ' + new Date(c.allTime.date).getFullYear() + ')' : '')] : null,
+      c.percentile != null ? [c.label + ': percentile', 'better than ' + Math.round(c.percentile) + '% of ' + siteName(R.site) + ' players'] : null
+    ]))));
+    grid.appendChild(rk);
+    const mc = rcard('half', 'Month by month', 'Games each month. Hover a month for its record, rating change and performance.');
+    chartSlot(mc, slot => C.columns(slot, monthRows(R, false), { height: 200, label: 'Games each month' }));
+    mc.appendChild(C.table(['Month', 'Games', 'W', 'D', 'L', 'Win rate', 'Rating', 'Performance' + (R.topClass ? ' (' + R.topClass.label.toLowerCase() + ')' : ''), 'Hours'], R.months.filter(m => m.games).map(m => [monthName(m.month), fmt(m.games), m.w, m.d, m.l, pct(m.w / m.games), signed(m.delta), m.perf ? fmt(m.perf) : '', fmt(m.hours)])));
+    grid.appendChild(mc);
+
+    /* calendar */
+    section(grid, nav, 'calendar', 'Calendar');
+    const cal = rcard('', 'Every day of ' + R.year, 'One square per day, shaded by how many games you played.');
+    chartSlot(cal, slot => C.calendarMonths(slot, R.calendar, R.year, { maxCell: 16 }));
+    cal.appendChild(kv([
+      R.bestDay ? ['Best day', fmtDay(R.bestDay.day) + ' · ' + signed(R.bestDay.delta) + ' · ' + R.bestDay.w + 'W ' + R.bestDay.d + 'D ' + R.bestDay.l + 'L'] : null,
+      R.worstDay ? ['Worst day', fmtDay(R.worstDay.day) + ' · ' + signed(R.worstDay.delta) + ' · ' + R.worstDay.w + 'W ' + R.worstDay.d + 'D ' + R.worstDay.l + 'L'] : null,
+      ['Busiest day', fmtDay(R.busiestDay.day) + ' · ' + plural(R.busiestDay.games, 'game')],
+      R.dayStreak ? ['Longest streak of days', R.dayStreak.n + ' (' + fmtDay(R.dayStreak.from) + ' to ' + fmtDay(R.dayStreak.to) + ')'] : null,
+      R.streaks.win ? ['Longest winning streak', R.streaks.win.n + ' games'] : null,
+      R.streaks.loss ? ['Longest losing streak', R.streaks.loss.n + ' games'] : null
+    ]));
+    const days = Object.keys(R.calendar).sort();
+    cal.appendChild(C.table(['Day', 'Games', 'W', 'D', 'L', 'Rating'], days.map(k => { const d = R.calendar[k]; return [k, d.games, d.w, d.d, d.l, d.hasDelta ? signed(d.delta) : '']; })));
+    grid.appendChild(cal);
+
+    /* openings */
+    section(grid, nav, 'openings', 'Openings', 'Each board shows the position your games most often reached.');
+    ['white', 'black'].forEach(col => {
+      const list = R.openings[col];
+      if (!list.length) return;
+      const oc = rcard('half', 'Openings as ' + capital(col), 'Opening families by games played. Names come from the site and describe both sides’ moves.');
+      const boards = h('div', 'op-boards');
+      list.filter(o => o.line && o.line.length >= 2).slice(0, 3).forEach(o => miniBoard(boards, { moves: o.line, flip: col === 'black', name: o.name, sub: openingSub(o), line: lineText(o.line) }));
+      if (boards.children.length) oc.appendChild(boards);
+      chartSlot(oc, slot => C.hbars(slot, openingRows(list.slice(0, 8))));
+      oc.appendChild(C.table(['Opening', 'Games', 'W', 'D', 'L', 'Win rate', 'Rating', 'Accuracy', 'Usual moves', 'Most common line'], list.slice(0, 25).map(o => [o.name, o.games, o.w, o.d, o.l, pct(o.winRate), o.rating ? signed(o.rating) : '', o.accuracy ? o.accuracy.toFixed(1) : '', lineText(o.line), o.topVariation])));
+      if (col === 'white' && R.firstMoves.length) oc.appendChild(kv(R.firstMoves.slice(0, 4).map(f => ['1.' + f.move, plural(f.games, 'game') + ' · ' + pct(f.winRate) + ' won'])));
+      if (col === 'black') oc.appendChild(kv(Object.keys(R.replies).filter(k => R.replies[k][0].games >= 5).map(k => ['vs 1.' + k, '1...' + R.replies[k][0].move + ' (' + R.replies[k][0].games + ' games, ' + pct(R.replies[k][0].winRate) + ' won)'])));
+      grid.appendChild(oc);
+    });
+
+    /* games of the year */
+    const feats = featured(R);
+    if (feats.length) {
+      section(grid, nav, 'games', 'Games of the year', 'Click a board to play it, use the arrow keys to step, or save any game as a GIF.');
+      const gg = h('div', 'games-grid');
+      feats.forEach(f => {
+        const gc = h('article', 'game-card');
+        append(gc, h('div', 'g-tag', f.label), h('h3', null, (f.g.result === 'win' ? 'Won' : f.g.result === 'loss' ? 'Lost' : 'Drew') + ' vs ' + f.g.opp), h('p', 'g-sub', f.sub + ' ' + capital(f.g.timeClass) + ', ' + fmtDate(f.g.end) + '.'));
+        BD.player(gc, asGame(f.g), { at: f.g.san.length, totalMs: 12000, gif: gifMeta(R, f.g, f.label) });
+        gc.appendChild(append(h('div', 'g-link'), gameLink(f.g)));
+        gg.appendChild(gc);
+      });
+      grid.appendChild(gg);
+    }
+
+    /* checkmates */
+    if (R.mates && (R.mates.given || R.mates.taken)) {
+      section(grid, nav, 'mates', 'Checkmates', 'Every checkmate replayed and classified.');
+      const m = R.mates;
+      const mk = rcard('', 'Where the kings fell', 'Squares where kings were checkmated, with your side of the board at the bottom (games as Black are mirrored top to bottom). Hover a square for the count.');
+      const duo = h('div', 'heat-duo');
+      const a = h('div'), b = h('div');
+      a.appendChild(h('h4', null, 'Your opponents’ kings · ' + plural(m.given, 'mate')));
+      b.appendChild(h('h4', null, 'Your king · ' + plural(m.taken, 'mate')));
+      BD.heat(a, m.squares, { ramp: C.COLORS.ramp, label: 'Squares where you checkmated your opponents', unit: 'mates', squareNote: '(your side at the bottom)' });
+      BD.heat(b, m.squaresTaken, { ramp: C.COLORS.ramp, label: 'Squares where your king was checkmated', unit: 'mates', squareNote: '(your side at the bottom)' });
+      append(duo, a, b);
+      mk.appendChild(duo);
+      const patRow = (o) => PATTERN_ORDER.filter(p => o[p]).map(p => PATTERN[p] + ' ' + o[p]).join(' · ') || 'none of the named patterns';
+      mk.appendChild(kv([
+        ['Checkmates given / taken', fmt(m.given) + ' / ' + fmt(m.taken)],
+        R.fun.mateBy.length ? ['Your mates by piece', R.fun.mateBy.map(x => x.name + ' ' + x.n).join(', ')] : null,
+        ['Patterns you delivered', patRow(m.patterns)],
+        ['Patterns you walked into', patRow(m.patternsTaken)],
+        R.fun.fastestMate ? ['Fastest checkmate', moveCount(R.fun.fastestMate) + ' moves vs ' + R.fun.fastestMate.opp] : null,
+        R.fun.fastestMated ? ['Fastest time you were mated', R.fun.fastestMated.moves + ' moves vs ' + R.fun.fastestMated.opp] : null
+      ]));
+      const sq = (arr) => arr.map((v, s) => [BD.sqName(s), v]).filter(x => x[1]).sort((x, y) => y[1] - x[1]);
+      mk.appendChild(C.table(['Square', 'Your mates'], sq(m.squares)));
+      mk.appendChild(C.table(['Square', 'Mates against you'], sq(m.squaresTaken)));
+      grid.appendChild(mk);
+    }
+
+    /* habits */
+    section(grid, nav, 'habits', 'Habits', 'When you play, how long you sit, and how games end.');
+    const when = rcard('half', 'When you play', 'Games by weekday and the hour they started (your time zone).');
+    chartSlot(when, slot => C.heatGrid(slot, R.grid));
+    when.appendChild(C.table(['Hour', 'Games', 'Win rate', 'Rating'], R.hours.map(x => [C.hourLabel(x.hour), x.games, x.games ? pct(x.w / x.games) : '', x.games ? signed(x.rating || 0) : ''])));
+    grid.appendChild(when);
+    const parts = rcard('half', 'Time of day', 'Bars show win rate; the list adds the rating each part of the day gained or cost.');
+    chartSlot(parts, slot => C.hbars(slot, R.dayParts.map(p => ({ label: p.label + ' (' + p.hint + ')', value: p.winRate || 0, display: pct(p.winRate), sub: plural(p.games, 'game'), color: C.COLORS.win })).concat(
+      [{ label: 'Weekdays', value: R.weekday.winRate || 0, display: pct(R.weekday.winRate), sub: plural(R.weekday.games, 'game'), color: C.COLORS.win },
+        { label: 'Weekends', value: R.weekend.winRate || 0, display: pct(R.weekend.winRate), sub: plural(R.weekend.games, 'game'), color: C.COLORS.win }]), { max: 1 }));
+    parts.appendChild(kv(R.dayParts.map(p => [p.label + ' rating', signed(p.rating) + ' over ' + plural(p.games, 'game')])));
+    grid.appendChild(parts);
+    const ses = rcard('half', 'Sessions and tilt', 'A session ends after a 20-minute break. "Vs expected" is your score minus the Elo-expected score, which removes matchmaking effects.');
+    chartSlot(ses, slot => C.columns(slot, R.sessions.byPosition.map(b => ({ label: 'Game ' + b.label, value: b.winRate || 0, color: C.COLORS.win, tip: [{ value: pct(b.winRate), label: 'won' }, { value: plural(b.games, 'game'), label: '' }, b.vsExpected != null ? { value: signed(b.vsExpected * 100), label: 'points vs expected' } : null].filter(Boolean) })), { height: 180, percent: true, label: 'Win rate by game number in a session' }));
+    const xs = o => pct(o.winRate) + ' (' + plural(o.games, 'game') + (o.vsExpected != null ? ', ' + signed(o.vsExpected * 100) + ' vs expected' : '') + ', ' + signed(o.rating) + ' rating)';
+    ses.appendChild(kv([
+      ['Sessions', fmt(R.sessions.count) + ', about ' + R.sessions.avgGames.toFixed(1) + ' games each'],
+      R.sessions.longest ? ['Longest', plural(R.sessions.longest.games, 'game') + ' on ' + fmtDate(R.sessions.longest.start)] : null,
+      ['After a win', xs(R.sessions.afterWin)],
+      ['After a loss', xs(R.sessions.afterLoss)],
+      R.sessions.afterTwoLosses.games ? ['After two losses in a row', xs(R.sessions.afterTwoLosses)] : null
+    ]));
+    grid.appendChild(ses);
+    const clk = rcard('half', 'The clock');
+    clk.appendChild(kv([
+      ['Opponents flagged', fmt(R.clock.flagged)],
+      ['Times you were flagged', fmt(R.clock.gotFlagged)],
+      ['Time scrambles (W-D-L)', R.clock.scrambles.w + '-' + R.clock.scrambles.d + '-' + R.clock.scrambles.l],
+      ['Clock left in wins', pct(R.clock.avgClockLeftWin)],
+      ['Clock left in losses', pct(R.clock.avgClockLeftLoss)]
+    ].concat(R.clock.openingShare.map(x => ['Clock used by move 10, ' + x.label.toLowerCase(), pct(x.share)]))));
+    grid.appendChild(clk);
+    const end = rcard('third', 'How games ended');
+    const hw = (o, labels) => Object.keys(o).sort((a, b) => o[b] - o[a]).map(k => [labels + (howWord[k] || k), fmt(o[k])]);
+    end.appendChild(kv([].concat(hw(R.how.win, 'Won by '), hw(R.how.loss, 'Lost by '), hw(R.how.draw, 'Drawn by '))));
+    grid.appendChild(end);
+    const mat = rcard('third', 'Material swings', 'Counted only when the swing held for a move, so trades do not count.');
+    mat.appendChild(kv([
+      ['Comebacks (won from a rook down)', fmt(R.material.comebacks)],
+      R.material.biggestComeback ? ['Biggest comeback', 'down ' + R.material.biggestComeback.down + ' vs ' + R.material.biggestComeback.opp] : null,
+      ['Thrown (not won from a rook up)', fmt(R.material.blown) + ' (' + R.material.blownLosses + ' lost, ' + R.material.blownDraws + ' drawn)'],
+      R.material.blownRating ? ['Rating lost in thrown games', signed(R.material.blownRating)] : null,
+      ['Flagged while ahead on material', fmt(R.material.flaggedWhileAhead)],
+      ['Won on time while behind on material', fmt(R.material.winsWhileBehindOnTime)],
+      ['Stalemated a lost opponent', fmt(R.material.stalemateWhileWinning)],
+      ['Escaped by stalemate', fmt(R.material.stalemateEscapes)]
+    ]));
+    grid.appendChild(mat);
+    const fun = rcard('third', 'Odds and ends');
+    const f = R.fun;
+    fun.appendChild(kv([
+      ['En passant captures', fmt(f.enPassant)],
+      ['Promotions', fmt(f.promotions) + (f.underpromotions ? ' (' + f.underpromotions + ' under)' : '')],
+      f.castledShare != null ? ['Castled', pct(f.castledShare) + ' of games, ' + pct(f.queensideShare) + ' queenside'] : null,
+      f.castledShare != null ? ['Win rate castled / not', pct(f.castledWdl.winRate) + ' / ' + pct(f.notCastledWdl.winRate)] : null,
+      f.captured ? ['Pieces you captured', fmt(f.captured.q) + ' Q · ' + fmt(f.captured.r) + ' R · ' + fmt(f.captured.b) + ' B · ' + fmt(f.captured.n) + ' N · ' + fmt(f.captured.p) + ' P'] : null,
+      f.checks != null ? ['Checks you gave', fmt(f.checks)] : null,
+      R.queens && R.queens.traded.games ? ['Win rate, queens traded early / kept', pct(R.queens.traded.winRate) + ' / ' + pct(R.queens.kept.winRate)] : null,
+      f.farthestKing ? ['Farthest king walk', ordinal(f.farthestKing.rank) + ' rank vs ' + f.farthestKing.opp] : null,
+      ['Longest game', moveCount(f.longestGame) + ' moves vs ' + f.longestGame.opp],
+      f.longestTime ? ['Longest game by time', duration(f.longestTime.duration / 60000) + ' vs ' + f.longestTime.opp] : null,
+      R.accuracy ? ['Average accuracy', R.accuracy.avg.toFixed(1) + '% over ' + plural(R.accuracy.n, 'analysed game')] : null,
+      R.accuracy && R.accuracy.bestWin ? ['Cleanest win', R.accuracy.bestWin.accuracy.toFixed(1) + '% vs ' + R.accuracy.bestWin.opp] : null,
+      R.analysis ? ['Blunders / mistakes / inaccuracies', fmt(R.analysis.blunder) + ' / ' + fmt(R.analysis.mistake) + ' / ' + fmt(R.analysis.inaccuracy) + ' in ' + plural(R.analysis.n, 'analysed game')] : null,
+      R.analysis && R.analysis.acpl != null ? ['Average centipawn loss', fmt(R.analysis.acpl)] : null
+    ]));
+    grid.appendChild(fun);
+
+    /* opponents */
+    section(grid, nav, 'opponents', 'Opponents');
+    const opp = rcard('half', 'Who you played', fmt(R.totals.opponents) + ' different opponents; ' + fmt(R.oneAndDone) + ' of them exactly once.');
+    chartSlot(opp, slot => C.hbars(slot, R.opponents.slice(0, 8).map(o => ({ label: o.name, value: o.games, sub: o.w + '-' + o.d + '-' + o.l, tip: [{ value: fmt(o.games), label: 'games' }, { value: o.w + 'W ' + o.d + 'D ' + o.l + 'L', label: '' }] }))));
+    opp.appendChild(kv([
+      R.nemesis ? ['Nemesis', R.nemesis.name + ' (' + R.nemesis.w + '-' + R.nemesis.d + '-' + R.nemesis.l + ')'] : null,
+      R.victim ? ['Favourite opponent', R.victim.name + ' (' + R.victim.w + '-' + R.victim.d + '-' + R.victim.l + ')'] : null,
+      R.rematch && R.rematch.bestDayGames > 2 ? ['Most games vs one player in a day', R.rematch.name + ', ' + R.rematch.bestDayGames + ' on ' + fmtDay(R.rematch.bestDay)] : null,
+      R.biggestUpset ? ['Biggest upset win', R.biggestUpset.opp + ' (' + fmt(R.biggestUpset.oppPre) + ', +' + R.biggestUpset.gap + ')'] : null,
+      R.highestScalp ? ['Highest-rated win', R.highestScalp.opp + ' (' + fmt(R.highestScalp.oppPre) + ')'] : null,
+      R.worstUpsetLoss ? ['Biggest upset loss', R.worstUpsetLoss.opp + ' (' + fmt(R.worstUpsetLoss.oppPre) + ', ' + R.worstUpsetLoss.gap + ')'] : null
+    ]));
+    grid.appendChild(opp);
+    const vs = rcard('half', 'Against stronger and weaker players', 'Win rate by the rating gap before the game. Ratings estimated from the site’s post-game numbers.');
+    chartSlot(vs, slot => C.hbars(slot, R.vsStrength.map(b => ({ label: 'Opponent ' + b.label, value: b.winRate || 0, display: b.games ? pct(b.winRate) : 'n/a', sub: plural(b.games, 'game'), color: C.COLORS.win })), { max: 1 }));
+    grid.appendChild(vs);
+
+    /* coach */
+    const notes = window.CW_NOTES;
+    if (R.insights.length || (notes && notes.report)) section(grid, nav, 'coach', 'Coach’s notes');
+    if (R.insights.length) {
+      const nc = rcard('', 'Patterns in your games', 'Shown only when the sample is big enough. Correlation, not proof.');
+      const list = h('div', 'r-notes');
+      R.insights.forEach(n => {
+        const box = h('div', 'r-note ' + n.kind + (n.board ? ' has-board' : ''));
+        const text = h('div');
+        append(text, h('div', 'tag', n.kind === 'leak' ? 'Fix this' : n.kind === 'tip' ? 'Try this' : 'Keep this'), h('h3', null, n.title), h('p', null, n.body));
+        box.appendChild(text);
+        if (n.board) BD.still(box, { moves: n.board.moves, flip: n.board.flip, small: true });
+        list.appendChild(box);
+      });
+      nc.appendChild(list);
+      grid.appendChild(nc);
+    }
+    if (notes && notes.report) {
+      const pc = rcard('', notes.title || 'Notes', notes.subtitle || null);
+      const body = h('div', 'personal-notes');
+      body.innerHTML = notes.report; // owner-written notes file, not API data
+      upgradeNoteBoards(body);
+      pc.appendChild(body);
+      grid.appendChild(pc);
+    }
+
+    /* share */
+    section(grid, nav, 'share', 'Share');
+    const sh = rcard('', 'Share it', R.persona ? 'Your chess personality: ' + R.persona.title + '. ' + R.persona.line : null);
+    const prev = h('div', 'share-preview');
+    const share = drawShareCard(R);
+    const btn = h('button', 'btn-primary', 'Save image');
+    btn.addEventListener('click', () => saveShareImage(R, btn));
+    append(prev, share.canvas, append(h('div', 'cta-row'), btn));
+    sh.appendChild(prev);
+    grid.appendChild(sh);
+
+    const foot = h('p', 'r-foot');
+    foot.textContent = 'How the numbers work: ratings are the site’s rating after each game. Times use ' + (R.tz || 'your') + ' time. Material swings, checkmate patterns and opening lines come from replaying every move. ' +
+      'A time scramble is a game where both clocks ended under 5s (bullet), 15s (blitz) or 30s (rapid). ' +
+      (R.skipped && R.skipped.variant ? R.skipped.variant + ' variant games (Chess960 and others) were left out. ' : '') +
+      'Pieces: “Celtic” by Maurizio Monge (MIT). Not affiliated with Chess.com, Lichess or Spotify.';
+    root.appendChild(foot);
+  }
+
+  // Notes HTML can hold <figure data-moves="e4 e5" data-flip data-arrows="e7e5,d2d4!" data-animate>.
+  function upgradeNoteBoards(rootEl) {
+    rootEl.querySelectorAll('[data-moves]').forEach(fig => {
+      const slot = h('div');
+      fig.insertBefore(slot, fig.firstChild);
+      const moves = fig.getAttribute('data-moves').trim().split(/\s+/);
+      const flip = fig.hasAttribute('data-flip');
+      if (fig.hasAttribute('data-animate')) {
+        const from = +(fig.getAttribute('data-from') || 0);
+        BD.player(slot, { moves: moves, color: flip ? 'black' : 'white' }, { speed: 1100, from: from, at: moves.length });
+      } else {
+        const arrows = (fig.getAttribute('data-arrows') || '').split(/[\s,]+/).filter(Boolean).map(a => ({ from: a.slice(0, 2), to: a.slice(2, 4), bad: a[4] === '!' }));
+        BD.still(slot, { moves: moves, flip: flip, arrows: arrows });
+      }
+    });
+  }
+
+  function copyLink() {
+    const url = location.href;
+    (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast('Link copied'), () => prompt('Copy this link', url));
+  }
+  function toast(msg) {
+    const t = h('div', 'toast', msg);
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 1800);
+  }
+
+  /* ---------------- share image (1080 x 1920) ---------------- */
+  function drawShareCard(R) {
+    const W = 1080, H = 1920;
+    const cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    cv.setAttribute('role', 'img');
+    cv.setAttribute('aria-label', 'Share image: ' + R.user + '’s ' + R.year + ' in chess');
+    const x = cv.getContext('2d');
+    const font = (w, s) => w + ' ' + s + 'px ' + FONT;
+    const main = R.classes[0];
+    const g = R.biggestUpset || R.highestScalp || (R.mates && R.mates.showcase) || R.fun.fastestMate;
+    const paintText = () => {
+      const bg = x.createLinearGradient(0, 0, 0, H);
+      bg.addColorStop(0, '#15171d'); bg.addColorStop(1, '#0a0b0e');
+      x.fillStyle = bg; x.fillRect(0, 0, W, H);
+      const glow = x.createRadialGradient(W, 0, 0, W, 0, 900);
+      glow.addColorStop(0, 'rgba(52,211,153,0.28)'); glow.addColorStop(1, 'rgba(52,211,153,0)');
+      x.fillStyle = glow; x.fillRect(0, 0, W, H);
+      x.textBaseline = 'alphabetic'; x.textAlign = 'left';
+      x.fillStyle = '#34d399';
+      x.font = font(700, 30);
+      x.fillText(((R.partialYear ? R.year + ' so far' : String(R.year)) + '  ·  Chess Wrapped').toUpperCase(), 80, 140);
+      x.fillStyle = '#ffffff';
+      x.font = font(800, fitSize(x, R.user, 920, 112, 60));
+      x.fillText(R.user, 80, 262);
+      if (R.persona) { x.fillStyle = '#c7ccd4'; x.font = font(600, 42); x.fillText(R.persona.title, 80, 330); }
+      const cells = [
+        ['Games', fmt(R.totals.games)],
+        ['Win rate', pct(R.totals.winRate)],
+        main ? ['Top format', main.label] : null,
+        main && main.peak ? ['Peak ' + main.label.toLowerCase(), fmt(main.peak.rating)] : null,
+        R.openings.white[0] ? ['Top opening', R.openings.white[0].name] : null,
+        R.streaks.win ? ['Win streak', String(R.streaks.win.n)] : ['Hours', fmt(R.totals.hours)]
+      ].filter(Boolean).slice(0, 6);
+      cells.forEach(([k, v], i) => {
+        const cx = 80 + (i % 2) * 470, cy = 420 + Math.floor(i / 2) * 170;
+        x.fillStyle = 'rgba(255,255,255,0.05)';
+        roundRect(x, cx, cy, 450, 150, 24); x.fill();
+        x.fillStyle = '#a8afbb'; x.font = font(600, 26); x.fillText(k.toUpperCase(), cx + 28, cy + 50);
+        x.fillStyle = '#ffffff'; x.font = font(800, fitSize(x, v, 400, 64, 30)); x.fillText(v, cx + 28, cy + 118);
+      });
+      x.fillStyle = '#7d8492'; x.font = font(600, 28);
+      const where = window.CW_SNAPSHOT || location.protocol === 'file:' ? 'Chess Wrapped' : location.host + location.pathname.replace(/\/index\.html$/, '/');
+      x.fillText(where + '  ·  ' + siteName(R.site), 80, H - 70);
+    };
+    paintText();
+    const BSZ = 600, BX = (W - BSZ) / 2, BY = 970;
+    const ready = (document.fonts ? document.fonts.ready : Promise.resolve()).then(() => BD.loadPieces()).then(imgs => {
+      paintText();
+      if (!g || !g.san) return;
+      const r = BD.line(g.san);
+      const last = r.moves[r.moves.length - 1];
+      x.fillStyle = 'rgba(0,0,0,0.35)'; roundRect(x, BX - 10, BY - 10, BSZ + 20, BSZ + 20, 18); x.fill();
+      BD.paint(x, imgs, BX, BY, BSZ, r.snaps[r.plies], { flip: g.color === 'black', last: last ? [last.from, last.to] : [], check: last && last.check ? r.snaps[r.plies].indexOf(r.plies % 2 === 0 ? 'K' : 'k') : null, font: FONT });
+      x.fillStyle = '#34d399'; x.font = font(700, 26); x.textAlign = 'center';
+      const label = g === R.biggestUpset ? 'BIGGEST UPSET' : g === R.highestScalp ? 'HIGHEST-RATED WIN' : g === R.fun.fastestMate ? 'FASTEST CHECKMATE' : 'PRETTIEST CHECKMATE';
+      x.fillText(label, W / 2, BY + BSZ + 70);
+      x.fillStyle = '#ffffff'; x.font = font(700, 36);
+      const caption = 'Beat ' + g.opp + (g.oppPre != null ? ' (' + fmt(g.oppPre) + ')' : '') + ' · ' + fmtDate(g.end);
+      x.font = font(700, fitSize(x, caption, 900, 36, 24));
+      x.fillText(caption, W / 2, BY + BSZ + 118);
+      x.textAlign = 'left';
+    }).catch(err => console.error(err));
+    return { canvas: cv, ready: ready };
+  }
+  function roundRect(ctx, x, y, w, hgt, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + hgt, r); ctx.arcTo(x + w, y + hgt, x, y + hgt, r);
+    ctx.arcTo(x, y + hgt, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+  function fitSize(ctx, str, maxW, start, min) {
+    let s = start;
+    while (s > min) {
+      ctx.font = '800 ' + s + 'px ' + FONT;
+      if (ctx.measureText(str).width <= maxW) break;
+      s -= 2;
+    }
+    return s;
+  }
+  async function saveShareImage(R, button) {
+    if (button) button.disabled = true;
+    try {
+      const share = drawShareCard(R);
+      await share.ready;
+      const blob = await new Promise(res => share.canvas.toBlob(res, 'image/png'));
+      const name = 'chess-wrapped-' + slug(R.user) + '-' + R.year + '.png';
+      const file = new File([blob], name, { type: 'image/png' });
+      if (navigator.canShare && navigator.canShare({ files: [file] }) && /Mobi|Android/i.test(navigator.userAgent)) {
+        try { await navigator.share({ files: [file], title: R.user + '’s ' + R.year + ' in chess' }); return; } catch (e) { /* fall through to download */ }
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  }
+
+  /* ---------------- boot ---------------- */
+  initStart();
+  initStoryControls();
+  let resizeT = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeT);
+    resizeT = setTimeout(() => {
+      if (!$('view-report').hidden) (state.reportDraw || []).forEach(f => f());
+      if (!$('view-story').hidden) { const c = $('story-card').firstChild; if (c && c._enter) { c.querySelectorAll('.panel > div:not(.panel-title)').forEach(d => d.remove()); if (c._leave) c._leave(); c.querySelectorAll('.board-slot').forEach(s => { if (s.querySelector('.cwb-player')) s.textContent = ''; }); c._enter(); } }
+    }, 200);
+  });
+
+  if (window.CW_SNAPSHOT) {
+    const s = window.CW_SNAPSHOT;
+    show('load');
+    $('load-title').textContent = 'Wrapping ' + s.fetched.user + "'s " + s.year;
+    $('load-cancel').hidden = true;
+    crunch(s.fetched, s.year).catch(err => { console.error(err); $('error-text').textContent = err.message; show('error'); });
+  } else {
+    const q = new URLSearchParams(location.search);
+    const site = q.get('site'), user = q.get('user'), year = +q.get('year');
+    if (user) $('f-user').value = user;
+    if (site && CW.sources[site]) document.querySelector('input[name=site][value=' + site + ']').checked = true;
+    if (year) $('f-year').value = String(year);
+    if (user && CW.sources[site || 'chesscom'] && /^[A-Za-z0-9_-]{2,40}$/.test(user)) run(site || 'chesscom', user, year || +$('f-year').value);
+    else show('start');
+  }
+})();

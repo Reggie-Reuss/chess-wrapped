@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Chess Wrapped: your year in chess</title>
+<meta name="description" content="A year-in-review for any Chess.com or Lichess player: rating journey, rivals, openings on the board, game replays as GIFs, checkmate gallery and coach notes. Runs in your browser.">
+<meta name="theme-color" content="#0a0b0e">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23121419'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/inter.css">
+<link rel="stylesheet" href="css/wrapped.css">
+</head>
+<body>
+<main id="app">
+
+  <!-- 1. pick a player -->
+  <section id="view-start" class="view">
+    <div class="start-wrap">
+     <div class="start-copy">
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><i></i></span> Chess Wrapped</div>
+      <h1 class="start-title">Your year in chess, <span>wrapped.</span></h1>
+      <p class="start-lede">Your rating journey, rivals, best and worst days, the openings you actually play (on the board), your best games as replays you can save as GIFs, and honest coach notes. For any Chess.com or Lichess player.</p>
+      <form id="start-form" class="start-form" autocomplete="off">
+        <fieldset class="site-pick">
+          <legend class="sr-only">Site</legend>
+          <label><input type="radio" name="site" value="chesscom" checked><span>Chess.com</span></label>
+          <label><input type="radio" name="site" value="lichess"><span>Lichess</span></label>
+        </fieldset>
+        <div class="field-row">
+          <label class="field grow">
+            <span class="field-label">Username</span>
+            <input id="f-user" name="user" type="text" required spellcheck="false" autocapitalize="off" placeholder="e.g. MagnusCarlsen" maxlength="40">
+          </label>
+          <label class="field">
+            <span class="field-label">Year</span>
+            <select id="f-year" name="year"></select>
+          </label>
+        </div>
+        <button class="btn-primary" type="submit">Wrap my year</button>
+      </form>
+      <ul class="features" aria-label="What you get">
+        <li>Rating over the year</li><li>Best and worst days</li><li>Rivals and nemeses</li><li>Openings on the board</li>
+        <li>Game replays and GIFs</li><li>Checkmate gallery</li><li>Tilt and time-of-day</li><li>Coach notes</li>
+      </ul>
+      <p class="fine">Runs entirely in your browser. Games come straight from the public Chess.com and Lichess APIs; nothing is stored or sent anywhere else. Times use your device's time zone.</p>
+     </div>
+     <figure class="start-art" aria-label="A famous game replaying on a board">
+      <div class="art-frame">
+        <div id="start-board"></div>
+        <figcaption class="art-cap"><span><b>The Opera Game</b> · Morphy vs Duke Karl &amp; Count Isouard</span><span>Paris, 1858</span></figcaption>
+      </div>
+     </figure>
+    </div>
+    <footer class="site-foot">
+      <span>Open source (MIT).</span>
+      <a id="repo-link" href="#" hidden>Source on GitHub</a>
+      <span>Not affiliated with Chess.com, Lichess or Spotify.</span>
+    </footer>
+  </section>
+
+  <!-- 2. fetching and crunching -->
+  <section id="view-load" class="view" hidden>
+    <div class="load-wrap" role="status" aria-live="polite">
+      <div class="load-mark" aria-hidden="true"></div>
+      <div id="load-title" class="load-title">Wrapping your year</div>
+      <div class="load-bar"><div id="load-fill"></div></div>
+      <div id="load-text" class="load-text">Starting</div>
+      <button id="load-cancel" class="btn-ghost" type="button">Cancel</button>
+    </div>
+  </section>
+
+  <!-- 3. something went wrong -->
+  <section id="view-error" class="view" hidden>
+    <div class="load-wrap">
+      <div class="load-title">That did not work</div>
+      <p id="error-text" class="load-text"></p>
+      <button id="error-back" class="btn-primary" type="button">Try again</button>
+    </div>
+  </section>
+
+  <!-- 4. the story -->
+  <section id="view-story" class="view" hidden aria-roledescription="carousel" aria-label="Your year, one card at a time">
+    <div class="story-stage">
+      <div class="story">
+        <div class="story-bars" id="story-bars" aria-hidden="true"></div>
+        <div class="story-top">
+          <span id="story-who" class="story-who"></span>
+          <span class="story-ctrls">
+            <button id="story-pause" class="icon-btn" type="button" aria-label="Pause">&#10074;&#10074;</button>
+            <button id="story-close" class="icon-btn" type="button" aria-label="Skip to the full report">&#10005;</button>
+          </span>
+        </div>
+        <div id="story-card" class="story-card" aria-live="polite"></div>
+        <button id="story-prev" class="story-nav prev" type="button" aria-label="Previous card"></button>
+        <button id="story-next" class="story-nav next" type="button" aria-label="Next card"></button>
+      </div>
+      <p class="story-hint">Tap or use the arrow keys. Hold to pause. Esc for the full report.</p>
+    </div>
+  </section>
+
+  <!-- 5. everything on one page -->
+  <section id="view-report" class="view" hidden>
+    <div id="report" class="report"></div>
+  </section>
+
+</main>
+<script src="js/pieces.js"></script>
+<script src="js/replay.js"></script>
+<script src="js/sources.js"></script>
+<script src="js/analyze.js"></script>
+<script src="js/insights.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/board.js"></script>
+<script src="js/gif.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

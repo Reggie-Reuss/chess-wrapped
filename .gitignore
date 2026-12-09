@@ -1,0 +1,5 @@
+# personal editions and frozen snapshots stay on this machine
+personal/
+snapshots/
+node_modules/
+*.log

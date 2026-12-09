@@ -1,0 +1,151 @@
+# Chess Wrapped
+
+A Spotify-Wrapped-style year in review for any **Chess.com** or **Lichess** player. Type a username, pick a year, and get a story you tap through, a full report, and a share image.
+
+It is a static site. Everything runs in your browser against the two sites' public APIs: no server, no API keys, no account, nothing stored.
+
+## What you get
+
+**The story** (tap through, like Instagram or Spotify stories):
+
+- Games, hours and days played, moves made, pieces captured, checks given, different opponents
+- Your main format and time control
+- Rating journey for every time control: peak, low, biggest climb and slide, performance rating, all-time best, and your Lichess percentile
+- Busiest month and your best performance month, a calendar of every day, your longest daily streak
+- Best and worst day (rating gained or lost across all time controls)
+- When you play, when you win, and which part of the day your rating is made or lost in
+- Win / draw / loss, by colour, and how games ended (mate, flag, resignation)
+- Top opponents, your nemesis and your favourite opponent
+- Openings on the board: the main line you actually reach as White and Black, and what each one gained or cost in rating points
+- Win and loss streaks, biggest upset, comeback, fastest mate, each replayed move by move
+- A checkmate gallery: every mate classified (back rank, smothered, discovered, double check, by promotion, en passant, castling) with where the kings fell
+- Time scrambles, flags, clock left in wins and losses
+- En passant, promotions, castling, how far your king walked, and how you do once the queens come off
+- Accuracy, plus blunders, mistakes and average centipawn loss on Lichess games that were analysed
+- Sessions, and what happens after a win or a loss
+- A chess personality, and coach notes with the board positions they talk about
+
+**The full report** puts all of it on one page: hoverable charts with a table view for each, heatmaps of where kings were mated, the openings as boards, and a "Games of the year" gallery.
+
+**Board replays and GIFs.** Every featured game (biggest upset, highest-rated win, comeback, prettiest and fastest mate, cleanest win, longest game, king walk, the one that got away) plays back on a board you can step through with the arrow keys. **Save GIF** turns any of them into an animated GIF in the browser (about 15 to 30 seconds, a few hundred KB), ready to post.
+
+**The share image** is a 1080×1920 PNG made in the browser, with your stats and the final position of your best game.
+
+### What it cannot count: brilliant moves
+
+Chess.com's "Brilliant", "Great" and "Blunder" labels come from its own Game Review engine. They are not in the public API, so no outside tool can read them. Working them out again would mean running an engine on every move of every game, which takes minutes per game in a browser and hours for a year of bullet. So this site sticks to what it can count exactly from the moves and ratings. Lichess does publish its engine's blunder, mistake and inaccuracy counts for games that were analysed, and those are shown.
+
+### Coach notes are careful on purpose
+
+The notes are rules over your numbers, and they only appear when the sample is large and the gap is unlikely to be noise (a two-proportion z-test). They describe patterns, not causes. Two details that keep them honest:
+
+- **Matchmaking is accounted for.** A win earns a tougher opponent and a loss an easier one, so raw "win rate after a loss" misleads. Tilt is judged against your Elo-expected score and your actual rating change.
+- **Trades are not "being up material".** An advantage only counts when it survives the opponent's reply.
+
+## Use it
+
+Open the hosted page, or run it locally (below). You can link straight to a player:
+
+```
+index.html?site=chesscom&user=SomeName&year=2026
+index.html?site=lichess&user=SomeName&year=2026
+```
+
+## Run it locally
+
+No build step and no dependencies. Either open `index.html` in a browser, or serve the folder:
+
+```
+python -m http.server 8000
+# then open http://localhost:8000
+```
+
+## Host it on GitHub Pages
+
+Push the repo, then **Settings → Pages → Deploy from a branch → `main` / root**. The page links back to its own repository automatically when it is served from `*.github.io`.
+
+## Snapshots and personal notes
+
+`tools/snapshot.mjs` freezes one player's year into a page that opens offline:
+
+```
+node tools/snapshot.mjs --site chesscom --user SomeName --year 2026 --out snapshots
+```
+
+Add `--reuse` to rebuild the page from a `.data.js` file already in the output folder instead of fetching again.
+
+Add `--notes path/to/notes.js` to append your own slides and a report section. A notes file sets `window.CW_NOTES`:
+
+```js
+window.CW_NOTES = {
+  title: 'Coach’s notes',
+  replaceCoach: false,            // true hides the built-in coach card in the story
+  slides: [
+    { kicker: 'Note 1', title: 'A headline', stat: { value: '+120', label: 'what the number is' },
+      html: 'Short text. <b>Bold</b> is fine.', mood: 'm-green', piece: 'n', ms: 14000,
+      // optional board: a position with arrows ("!" marks a bad move), or an animated line
+      board: { moves: 'e4 Nf6 Nc3', flip: true, arrows: ['e7e5', 'd7d6!'], caption: 'Play 2...e5' } }
+  ],
+  report: '<h3>Longer notes</h3><figure data-moves="e4 e5 Nf3" data-arrows="b8c6"></figure>'
+};
+```
+
+- `mood` is one of `m-green`, `m-blue`, `m-violet`, `m-teal`, `m-amber`, `m-rose`, `m-fuchsia`, `m-ink`.
+- `piece` is the faint piece behind the slide: `K Q R B N P` (white) or `k q r b n p` (black).
+- `board.animate: true` plays the moves instead (`speed` in ms per move, `from` to start part-way).
+- In the report HTML, any element with `data-moves` becomes a board; it also takes `data-flip`, `data-arrows` (space- or comma-separated), and `data-animate` with an optional `data-from`.
+
+Notes are rendered as HTML because you write them yourself. `snapshots/` and `personal/` are gitignored.
+
+`tools/report.mjs <snapshot .data.js> [out.json]` prints the full analysis as JSON, which helps when writing notes.
+
+## Limits, said plainly
+
+- **No engine analysis**, so no brilliant-move counts (see above). Accuracy is shown only where the site already analysed the game.
+- **A few extra requests.** Besides the game archives, the page asks Chess.com for your all-time bests (`/pub/player/{user}/stats`) and Lichess for each time control's best and percentile (`/api/user/{user}/perf/{perf}`).
+- **Lichess is slower for heavy players.** Its export API streams about 20 to 30 games a second for anonymous requests, so a 10,000-game year takes several minutes. The page shows progress and resumes if the stream is cut or rate-limited.
+- **Chess.com sits behind Cloudflare.** Normal browsers are fine. VPNs, some privacy tools and automated browsers can get challenged, and the page then reports that it could not reach chess.com.
+- **Some Lichess accounts cannot be exported** (closed or restricted), and the page says so.
+- **Chess.com records only post-game ratings.** Pre-game ratings are reconstructed (yours exactly, your opponent's to within a point or two), so rating-gap numbers are close but not exact.
+- **Standard chess only.** Chess960 and other variants are counted and left out.
+- **Times use your device's time zone**, so "best day" and "when you play" follow your local calendar.
+
+## How it is built
+
+| File | Job |
+| --- | --- |
+| `js/sources.js` | Fetch and normalise games from both sites into one shape |
+| `js/replay.js` | A small SAN replayer (about 40× faster than a full rules engine) for material, castling, promotions, en passant, and checkmate patterns |
+| `js/analyze.js` | Turns games into one report object; no DOM, so it also runs in Node |
+| `js/insights.js` | The chess personality and coach-note rules |
+| `js/charts.js` | Plain SVG charts with tooltips, keyboard focus and table views |
+| `js/board.js` | Boards: still positions with arrows, animated replays, square heatmaps, and GIF frames |
+| `js/gif.js` | A small animated-GIF encoder (palette, LZW, changed-area frames) |
+| `js/pieces.js` | The piece set as data URLs, generated by `tools/build-pieces.mjs` |
+| `js/app.js` | Form, loading, story, full report, share image |
+| `tools/` | `snapshot.mjs`, `report.mjs`, `build-pieces.mjs`, and `check-replay.mjs` (the replayer test) |
+
+Chart colours were checked for colour-blind separation and contrast against the dark chart panel.
+
+To swap the piece set, put twelve SVGs named `wK.svg` … `bP.svg` in a folder and run `node tools/build-pieces.mjs path/to/folder`.
+
+### Testing the replayer
+
+`tools/check-replay.mjs` replays every game in a folder of chess.com monthly archives and compares the final board with the FEN chess.com recorded:
+
+```
+node tools/check-replay.mjs path/to/archives SomeName
+```
+
+It has matched every final position on the thousands of games it was developed against.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
+
+Bundled assets keep their own licences:
+
+- Chess pieces: "Celtic" by Maurizio Monge, MIT ([assets/pieces/celtic/LICENSE.txt](assets/pieces/celtic/LICENSE.txt)).
+- Font: Inter by The Inter Project Authors, SIL Open Font License 1.1 ([assets/fonts/Inter-OFL.txt](assets/fonts/Inter-OFL.txt)).
+
+Not affiliated with Chess.com, Lichess or Spotify. Game data comes from their public APIs.
