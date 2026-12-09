@@ -449,10 +449,10 @@
       if (R && p.site === R.site && p.user.toLowerCase() === String(R.user).toLowerCase()) return null; // you are not your own match
       const pl = CW.style.place(CW.style.unpack(p.acc));
       return pl ? { id: p.id, name: p.name, site: p.site, user: p.user, x: pl.x, y: pl.y, games: pl.games, region: CW.style.region(pl).name,
-        sub: CW.style.region(pl).name.replace(/^The /, '') + ' · ' + fmt(pl.games) + ' games in ' + (P.period || 'the sample') } : null;
+        sub: CW.style.region(pl).name.replace(/^The /, '') + ' · ' + fmt(pl.games) + ' games in ' + (p.period || P.period || 'the sample') } : null;
     }).filter(Boolean);
   }
-  const pctl = v => Math.max(1, Math.min(99, Math.round(v)));
+  const pct99 = v => Math.max(1, Math.min(99, Math.round(v)));
   function axisWords(ax, hi, lo) {
     const p = Math.round(ax.pct);
     return p >= 50 ? [hi + ' than ', B(Math.min(99, p) + '%')] : [lo + ' than ', B(Math.min(99, 100 - p) + '%')];
@@ -1035,7 +1035,7 @@
         const top = near[0];
         const chip = append(h('div', 'closest'), face(top.name, 46, { link: false, badge: false, label: false }),
           append(h('div', 'cl-t'), h('div', 'cl-l', 'Best style match'), h('div', 'cl-n', top.name),
-            h('div', 'cl-s', 'Closer than ' + Math.round(top.closer * 100) + '% of players at your level' + (near[1] ? '. Then ' + near.slice(1, 3).map(p => p.name + ' at ' + Math.round(p.closer * 100) + '%').join(' and ') + '.' : '.'))));
+            h('div', 'cl-s', 'Closer than ' + pct99(top.closer * 100) + '% of players at your level' + (near[1] ? '. Then ' + near.slice(1, 3).map(p => p.name + ' at ' + pct99(p.closer * 100) + '%').join(' and ') + '.' : '.'))));
         append(c, h('div', 'spacer'), chip);
       }
       append(c, rich('art-note map-line', styleLine(SM)));
@@ -1362,16 +1362,16 @@
           const bar = h('td', 'pctl');
           const track = append(h('span', 'pt-track'), h('i'));
           track.firstChild.style.width = Math.round(pt.pct) + '%';
-          append(bar, track, h('span', null, pctl(pt.pct)));
+          append(bar, track, h('span', null, pct99(pt.pct)));
           append(row, lab, h('td', null, CW.style.show(pt.fmt, pt.mean)), h('td', null, CW.style.show(pt.fmt, pt.mu)), bar);
           tb.appendChild(row);
         });
         t.appendChild(tb);
-        append(side, h('h4', null, title + ': ' + ordinal(pctl(ax.pct)) + ' percentile'), t);
+        append(side, h('h4', null, title + ': ' + ordinal(pct99(ax.pct)) + ' percentile'), t);
       });
       if (near.length) {
         const ol = h('ol', 'near-list');
-        near.slice(0, 5).forEach(p => ol.appendChild(append(h('li'), h('b', null, p.name), h('span', null, ' closer than ' + Math.round(p.closer * 100) + '% of players at your level · ' + p.region.replace(/^The /, '')))));
+        near.slice(0, 5).forEach(p => ol.appendChild(append(h('li'), h('b', null, p.name), h('span', null, ' closer than ' + pct99(p.closer * 100) + '% of players at your level · ' + p.region.replace(/^The /, '')))));
         append(side, h('h4', null, 'Best style matches'), ol);
       }
       append(wrap, mapBox, side);

@@ -4,8 +4,10 @@
  *
  *   Steady <-> Wild:  checks per move, wins by checkmate, gambits you played, castling on
  *                     opposite sides (half weight), against early queen trades and draws.
- *   Deep <-> Fast:    how fast your time controls are, against clock used by move 10,
- *                     plus wins on time and games that ended with both clocks low.
+ *   Deep <-> Fast:    how fast your time controls are, against the share of your clock used
+ *                     by move 10. Only your own choices: wins on time and time scrambles depend
+ *                     as much on the opponent (and on lichess arena berserk), so they are
+ *                     measured but left off the axis.
  *
  * Every feature is compared with lichess players of the same time control and rating
  * band (tables in js/style-ref.js, built by tools/build-style-ref.mjs from the CC0 lichess
@@ -21,15 +23,18 @@
 
   const TC = { bullet: 'bullet', ultrabullet: 'bullet', blitz: 'blitz', rapid: 'rapid', classical: 'rapid' };
   const SCRAMBLE = { bullet: 5, blitz: 15, rapid: 30 }; // seconds left on BOTH clocks at the end
-  const BANDS = [1200, 1400, 1600, 1800, 2000, 2200];
-  const bandOf = r => { let b = '<1200'; BANDS.forEach(x => { if (r >= x) b = x >= 2200 ? '2200+' : String(x); }); return b; };
-  const bandLabel = b => (b === '<1200' ? 'under 1200' : b === '2200+' ? '2200+' : b + '–' + (+b + 199));
+  const BANDS = [1200, 1400, 1600, 1800, 2000, 2200, 2400, 2600];
+  const TOP = BANDS[BANDS.length - 1] + '+';
+  const bandOf = r => { let b = '<1200'; BANDS.forEach((x, i) => { if (r >= x) b = i === BANDS.length - 1 ? TOP : String(x); }); return b; };
+  const bandLabel = b => (b === '<1200' ? 'under 1200' : b === TOP ? TOP : b + '–' + (+b + 199));
 
   // [feature, weight]; a negative weight means "more of this = the other end of the axis"
   const AXES = {
     wild: [['chk', 1], ['mate', 1], ['gamb', 1], ['opp', 0.5], ['qx', -1], ['draw', -1]],
-    speed: [['spd', 1], ['u10', -1], ['flag', 1], ['scr', 1]]
+    speed: [['spd', 1], ['u10', -1]]
   };
+  // Bump when a per-game rule changes, so famous players' profiles built with older rules get rebuilt.
+  const VERSION = 3;
   const FEATURES = {
     chk: { label: 'Checks per move', fmt: 'rate2' },
     mate: { label: 'Wins by checkmate', fmt: 'pct' },
@@ -80,7 +85,8 @@
     }
     if (g.clocks && d.myClock != null && d.oppClock != null) {
       f.scr = d.myClock <= SCRAMBLE[tc] && d.oppClock <= SCRAMBLE[tc] ? 1 : 0;
-      if (d.openingTimeShare != null) f.u10 = Math.min(1.5, d.openingTimeShare);
+      // not in UltraBullet and 30-second games, where ten moves take half the clock whoever you are
+      if (d.openingTimeShare != null && g.tc.base + 40 * (g.tc.inc || 0) >= 60) f.u10 = Math.min(1.5, d.openingTimeShare);
     }
     return f;
   }
@@ -133,7 +139,7 @@
   }
 
   // the reference cell for a band, or the nearest band that has this feature
-  const BAND_ORDER = ['<1200'].concat(BANDS.slice(0, -1).map(String), ['2200+']);
+  const BAND_ORDER = ['<1200'].concat(BANDS.slice(0, -1).map(String), [TOP]);
   function bandRef(tcRef, band, k) {
     if (!tcRef || !band) return null;
     const i = BAND_ORDER.indexOf(band);
@@ -252,7 +258,7 @@
   }
 
   CW.style = {
-    pack: pack, unpack: unpack, show: show,
+    VERSION: VERSION, BAND_ORDER: BAND_ORDER, pack: pack, unpack: unpack, show: show,
     TC: TC, SCRAMBLE: SCRAMBLE, BANDS: BANDS, AXES: AXES, FEATURES: FEATURES,
     bandOf: bandOf, bandLabel: bandLabel, toLichess: toLichess,
     gameFacts: gameFacts, newAcc: newAcc, addGame: addGame, fromGames: fromGames,

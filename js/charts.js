@@ -487,7 +487,7 @@
             const x0 = left ? cx - 9 - w : cx + 9;
             const b = { x0: x0, x1: x0 + w, y0: cy + dy - 8, y1: cy + dy + 4 };
             if (b.y0 < pad + 2 || b.y1 > S - pad - 2 || b.x0 < 4 || b.x1 > S - 4) continue;
-            if (!hit(b, soft)) { boxes.push(b); return { x: left ? cx - 9 : cx + 9, y: cy + dy + 4, anchor: left ? 'end' : 'start' }; }
+            if (!hit(b, soft)) { boxes.push(b); return { x: left ? cx - 9 : cx + 9, y: cy + dy + 4, anchor: left ? 'end' : 'start', dy: dy, cx: cx, cy: cy }; }
           }
         }
       }
@@ -505,6 +505,11 @@
       if (!o) return;
       const at = place(X(clamp(o.x)), Y(clamp(o.y)), o.name);
       if (at) later.push([at, o.name]);
+    });
+    // a name moved off its dot, or a dot hidden under yours, gets a thin leader line
+    later.forEach(([at]) => {
+      if (!at.dy && Math.hypot(at.cx - mx, at.cy - my) > 10) return;
+      el('line', { x1: at.cx, y1: at.cy, x2: at.x + (at.anchor === 'end' ? 2 : -2), y2: at.y - 4, stroke: COLORS.ink, 'stroke-opacity': 0.45, 'stroke-width': 1 }, svg);
     });
     later.forEach(([at, name]) => text(svg, at.x, at.y, name, { 'text-anchor': at.anchor, 'font-size': 10.5, 'font-weight': 600, fill: COLORS.ink, 'paint-order': 'stroke', stroke: COLORS.surface, 'stroke-width': 3 }));
     // you, on top

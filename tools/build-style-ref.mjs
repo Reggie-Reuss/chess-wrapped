@@ -70,7 +70,7 @@ const UA = 'chess-wrapped-style-ref (open-source research script)';
 const SOURCE = `lichess open database, standard rated games, ${MONTH}, CC0 (database.lichess.org)`;
 
 const TCS = ['bullet', 'blitz', 'rapid'];
-const BAND_ORDER = ['<1200'].concat(S.BANDS.slice(0, -1).map(String), ['2200+']);
+const BAND_ORDER = S.BAND_ORDER;
 const FEATS = ['chk', 'mate', 'gamb', 'opp', 'qx', 'draw', 'u10', 'flag', 'scr'];
 
 const log = (...a) => console.log(...a);

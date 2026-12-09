@@ -107,9 +107,12 @@
         if ((i % 2 === 0) === white) mine = g.clocks[i]; else theirs = g.clocks[i];
       }
       d.myClock = mine; d.oppClock = theirs;
-      const tenth = white ? 18 : 19; // my 10th move
-      if (g.clocks.length > tenth + 1 && g.clocks[tenth] != null && g.tc.base > 0) {
-        d.openingTimeShare = Math.max(0, (g.tc.base + 10 * g.tc.inc - g.clocks[tenth]) / g.tc.base);
+      // share of my clock used by my 10th move, measured from my first clock reading rather than the
+      // nominal base, so a lichess berserk (half the clock gone before move 1) is not counted as thinking
+      const tenth = white ? 18 : 19, first = white ? 0 : 1;
+      const start = g.clocks[first] != null ? g.clocks[first] : g.tc.base;
+      if (g.clocks.length > tenth + 1 && g.clocks[tenth] != null && start > 0) {
+        d.openingTimeShare = Math.max(0, (start + 9 * (g.tc.inc || 0) - g.clocks[tenth]) / start);
       }
     }
     let dur = g.start && g.end && !(g.tc && g.tc.daily) ? g.end - g.start : null;

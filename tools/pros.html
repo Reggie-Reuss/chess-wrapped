@@ -34,7 +34,14 @@
     The list follows the research notes: verified accounts only, adults only, and nobody whose inclusion could read as mockery or
     comment on a fair-play dispute. To leave someone out, untick them. Anyone listed can ask to be removed (see the README).
   </p>
-  <p><button id="go">Build profiles</button> <button id="save" class="ghost" disabled>Save pros.js</button> <span id="sum"></span></p>
+  <p>
+    Players already in <code>js/pros.js</code> are kept and not downloaded again, unless they were built with older rules; tick <b>Rebuild</b> to redo them all.
+    Streamers' accounts are the ones Chess.com links from its own famous-player pages (chess.com/players/&hellip;). The few without
+    such a page are checked first: kept only when the profile shows their real name, a title the site verified, its verified badge,
+    or their own stream channel. Anyone with fewer than 100 rated games this year is topped up with last year's games.
+  </p>
+  <p><button id="go">Build profiles</button> <button id="save" class="ghost" disabled>Save pros.js</button>
+    <label style="margin-left:10px"><input type="checkbox" id="rebuild"> Rebuild players already built</label> <span id="sum"></span></p>
   <table>
     <thead><tr><th></th><th>Player</th><th>Account</th><th>Games</th><th>Status</th></tr></thead>
     <tbody id="list"></tbody>
@@ -45,6 +52,7 @@
 <script src="../js/sources.js"></script>
 <script src="../js/analyze.js"></script>
 <script src="../js/style.js"></script>
+<script src="../js/pros.js"></script>
 <script>
 (function () {
   'use strict';
@@ -58,7 +66,7 @@
     { id: 'firouzja', name: 'Alireza Firouzja', site: 'chesscom', user: 'Firouzja2003' },
     { id: 'caruana', name: 'Fabiano Caruana', site: 'chesscom', user: 'FabianoCaruana' },
     { id: 'so', name: 'Wesley So', site: 'chesscom', user: 'GMWSO' },
-    { id: 'giri', name: 'Anish Giri', site: 'chesscom', user: 'AnishGiri' },
+    { id: 'giri', name: 'Anish Giri', site: 'chesscom', user: 'AnishGiri', also: [['lichess', 'AnishGiri']] },
     { id: 'erigaisi', name: 'Arjun Erigaisi', site: 'chesscom', user: 'GHANDEEVAM2003' },
     { id: 'pragg', name: 'Praggnanandhaa R', site: 'chesscom', user: 'rpragchess' },
     { id: 'mvl', name: 'Maxime Vachier-Lagrave', site: 'chesscom', user: 'LyonBeast' },
@@ -73,11 +81,30 @@
     { id: 'rozman', name: 'Levy Rozman (GothamChess)', site: 'chesscom', user: 'GothamChess' },
     { id: 'rosen', name: 'Eric Rosen', site: 'chesscom', user: 'IMRosen' },
     { id: 'zhigalko', name: 'Sergei Zhigalko', site: 'lichess', user: 'Zhigalko_Sergei' },
-    { id: 'bartholomew', name: 'John Bartholomew', site: 'lichess', user: 'Fins' },
+    { id: 'bartholomew', name: 'John Bartholomew', site: 'chesscom', user: 'fins0905', also: [['lichess', 'Fins']] },
     { id: 'agadmator', name: 'agadmator', site: 'lichess', user: 'agadmator' },
     { id: 'chessnetwork', name: 'ChessNetwork', site: 'lichess', user: 'Chess-Network' },
     { id: 'sielecki', name: 'Christof Sielecki', site: 'lichess', user: 'ChessExplained' },
-    { id: 'minhle', name: 'Tuan Minh Le', site: 'lichess', user: 'mutdpro' }
+    { id: 'minhle', name: 'Tuan Minh Le', site: 'lichess', user: 'mutdpro' },
+    // Streamers and YouTubers. Accounts are the ones Chess.com itself links from its famous-player
+    // pages (chess.com/players/<name>, checked Dec 2026) unless a `who` check is given; those are
+    // tried under likely handles and kept only when the profile itself confirms the person (see confirm()).
+    { id: 'kingscrusher', name: 'Tryfon Gavriel (Kingscrusher)', site: 'lichess', user: 'Kingscrusher-YouTube', who: { name: /gavriel/i, titles: ['CM'], stream: /kingscrusher/i } },
+    { id: 'alexandrabotez', name: 'Alexandra Botez', site: 'chesscom', user: 'AlexandraBotez' },
+    { id: 'andreabotez', name: 'Andrea Botez', site: 'chesscom', user: 'supersecret12345' },
+    { id: 'finegold', name: 'Ben Finegold', site: 'chesscom', user: 'GMBenjaminFinegold' },
+    { id: 'cramling', name: 'Anna Cramling', site: 'chesscom', user: 'AnnaCramling', who: { name: /anna.*cramling/i, titles: ['WFM', 'WIM'], stream: /annacramling/i } },
+    { id: 'hambleton', name: 'Aman Hambleton', site: 'chesscom', user: 'knvb' },
+    { id: 'hansen', name: 'Eric Hansen', site: 'chesscom', user: 'hansen' },
+    { id: 'williams', name: 'Simon Williams (GingerGM)', site: 'chesscom', user: 'Ginger_GM' },
+    { id: 'zhou', name: 'Nemo Zhou', site: 'chesscom', user: 'Nemsko', who: { name: /zhou/i, titles: ['FM', 'WGM', 'WIM'], stream: /nemsko/i } },
+    { id: 'rudolf', name: 'Anna Rudolf', site: 'chesscom', user: 'anna_chess' },
+    { id: 'belenkaya', name: 'Dina Belenkaya', site: 'chesscom', user: 'DinaBelenkaya', also: [['lichess', 'Dina_Belenkaya']] },
+    { id: 'kosteniuk', name: 'Alexandra Kosteniuk', site: 'chesscom', user: 'ChessQueen', who: { name: /kosteniuk/i, titles: ['GM'], stream: /chessqueen|kosteniuk/i } },
+    { id: 'sachdev', name: 'Tania Sachdev', site: 'chesscom', user: 'Tania_S' },
+    { id: 'bok', name: 'Benjamin Bok', site: 'chesscom', user: 'GMBenjaminBok' },
+    { id: 'wittyalien', name: 'Witty Alien (Volen Dyulgerov)', site: 'chesscom', user: 'Witty_Alien', who: { name: /dyulgerov/i, titles: ['CM'], stream: /witty_?alien/i } },
+    { id: 'aronian', name: 'Levon Aronian', site: 'chesscom', user: 'LevonAronian', who: { name: /aronian/i, titles: ['GM'], stream: /levonaronian/i } }
   ];
   const MIN_GAMES = 100;
 
@@ -92,8 +119,15 @@
     const cells = [cb, p.name, (p.site === 'chesscom' ? 'chess.com/' : 'lichess/') + p.user, '', 'waiting'];
     cells.forEach((c, i) => { const td = document.createElement('td'); if (c instanceof Node) td.appendChild(c); else td.textContent = c; if (i === 4) td.className = 'st'; tr.appendChild(td); });
     $('list').appendChild(tr);
-    rows[p.id] = { cb: cb, games: tr.children[3], st: tr.children[4] };
+    rows[p.id] = { cb: cb, games: tr.children[3], st: tr.children[4], acct: tr.children[2] };
   });
+  const prior = {};
+  ((window.CW_PROS && window.CW_PROS.list) || []).forEach(q => { prior[q.id] = q; });
+  // profiles built under older per-game rules are downloaded again
+  // (version 3 changed only lichess games: the berserk fix, so Chess.com profiles from version 2 still count)
+  const MIN_V = { chesscom: 2, lichess: 3 };
+  const current = q => !!q && q.v >= (MIN_V[q.site] || CW.style.VERSION);
+  ROSTER.forEach(p => { const q = prior[p.id]; if (q && !current(q)) { rows[p.id].st.textContent = 'built with older rules, will rebuild'; } if (current(q)) { rows[p.id].games.textContent = q.games; rows[p.id].st.textContent = 'already built'; rows[p.id].st.className = 'st ok'; rows[p.id].acct.textContent = (q.site === 'chesscom' ? 'chess.com/' : 'lichess/') + q.user; } });
   const status = (p, text, cls) => { rows[p.id].st.textContent = text; rows[p.id].st.className = 'st' + (cls ? ' ' + cls : ''); };
 
   // one polite GET: waits a minute on 429 (both sites ask for that), once
@@ -106,11 +140,36 @@
     throw new Error('still rate-limited');
   }
 
-  async function chesscomGames(p) {
+  // Is this account the person we think it is? Only asked for entries with a `who` check:
+  //   { name: /real name/, titles: ['GM', ...], stream: /their channel/ }
+  // Kept when the profile's real name matches. Many streamers hide their name, so with no name shown
+  // it is also kept for a title the site verified, the site's own verified badge, or the person's own
+  // stream channel on the profile. A profile that names someone else is never kept.
+  async function confirm(site, user, who) {
+    const url = site === 'chesscom' ? 'https://api.chess.com/pub/player/' + user.toLowerCase() : 'https://lichess.org/api/user/' + encodeURIComponent(user);
+    const res = await get(url, 'application/json');
+    if (!res.ok) return { ok: false, why: 'no such account' };
+    const j = await res.json();
+    if (site === 'lichess' && (j.disabled || j.tosViolation)) return { ok: false, why: 'account closed' };
+    const pr = j.profile || {};
+    const real = site === 'chesscom' ? (j.name || '') : (pr.realName || [pr.firstName, pr.lastName].filter(Boolean).join(' '));
+    const streams = site === 'chesscom'
+      ? [j.twitch_url].concat((j.streaming_platforms || []).map(x => x && x.channel_url)).filter(Boolean).join(' ')
+      : [pr.links, pr.bio].filter(Boolean).join(' ');
+    const signs = [j.title ? 'title ' + j.title : 'no title', j.verified ? 'verified' : 'not verified', streams ? 'streams ' + streams : 'no stream link'].join(', ');
+    if (real) return who.name.test(real) ? { ok: true, how: 'name' } : { ok: false, why: 'profile name is someone else (' + real + ')' };
+    if (who.stream && who.stream.test(streams)) return { ok: true, how: 'stream channel' };
+    if (j.title && (who.titles || []).indexOf(j.title) >= 0) return { ok: true, how: 'verified title ' + j.title };
+    if (j.verified === true) return { ok: true, how: 'verified badge' };
+    return { ok: false, why: 'cannot confirm (' + signs + ')' };
+  }
+
+  async function chesscomGames(p, from) {
     const me = p.user.toLowerCase();
     const res = await get('https://api.chess.com/pub/player/' + me + '/games/archives');
     if (!res.ok) throw new Error('archives: HTTP ' + res.status);
-    const months = ((await res.json()).archives || []).filter(u => u.indexOf('/' + YEAR + '/') > 0).reverse(); // newest first
+    const yearOf = u => +(u.match(/\/(\d{4})\/\d{2}$/) || [])[1];
+    const months = ((await res.json()).archives || []).filter(u => yearOf(u) >= from && yearOf(u) <= YEAR).reverse(); // newest first
     const out = [];
     for (const url of months) {
       await sleep(GAP_MS);
@@ -127,9 +186,9 @@
     return out;
   }
 
-  async function lichessGames(p) {
+  async function lichessGames(p, from) {
     const uid = p.user.toLowerCase();
-    const since = new Date(YEAR, 0, 1).getTime();
+    const since = new Date(from, 0, 1).getTime();
     const url = 'https://lichess.org/api/games/user/' + encodeURIComponent(p.user) + '?since=' + since + '&max=' + MAX_GAMES +
       '&rated=true&perfType=ultraBullet,bullet,blitz,rapid,classical&moves=true&clocks=true&opening=true';
     const res = await get(url, 'application/x-ndjson');
@@ -152,37 +211,70 @@
     return out;
   }
 
-  const built = [];
+  const built = {};
+  Object.keys(prior).forEach(id => { if (current(prior[id])) built[id] = prior[id]; });
+  // one account: confirm (if asked), download, summarise. Returns a profile, or a reason it was left out.
+  async function tryAccount(p, site, user) {
+    const q = { id: p.id, name: p.name, site: site, user: user };
+    rows[p.id].acct.textContent = (site === 'chesscom' ? 'chess.com/' : 'lichess/') + user;
+    log(p.name + ' (' + site + '/' + user + ')');
+    if (p.who) {
+      status(p, 'checking the account', 'run');
+      const c = await confirm(site, user, p.who);
+      await sleep(GAP_MS);
+      if (!c.ok) { log('  not used: ' + c.why); return { why: c.why }; }
+      log('  confirmed by ' + c.how);
+    }
+    // this year's games; for someone who played fewer than MIN_GAMES, last year's as well
+    let acc = null, counted = 0, from = YEAR;
+    for (from = YEAR; from >= YEAR - 1; from--) {
+      status(p, 'downloading' + (from < YEAR ? ' (adding ' + from + ')' : ''), 'run');
+      const games = site === 'chesscom' ? await chesscomGames(q, from) : await lichessGames(q, from);
+      games.forEach(g => { g.d = CW.deriveGame(g); });
+      acc = CW.style.fromGames(games, site);
+      counted = Object.keys(acc.tc).reduce((s, t) => s + acc.tc[t].games, 0);
+      rows[p.id].games.textContent = counted;
+      log('  ' + counted + ' rated games since ' + from);
+      if (counted >= MIN_GAMES) break;
+      if (from > YEAR - 1) await sleep(GAP_MS);
+    }
+    if (counted < MIN_GAMES) return { why: 'too few games (' + counted + ' since ' + (YEAR - 1) + ')' };
+    const period = from < YEAR ? (YEAR - 1) + '–' + YEAR : String(YEAR);
+    return { profile: Object.assign(q, { v: CW.style.VERSION, games: counted, period: period, acc: CW.style.pack(acc) }) };
+  }
   $('go').addEventListener('click', async () => {
     $('go').disabled = true;
-    const t0 = Date.now();
+    const t0 = Date.now(), redo = $('rebuild').checked;
+    let fresh = 0;
     for (const p of ROSTER) {
-      if (!rows[p.id].cb.checked) { status(p, 'skipped'); continue; }
-      status(p, 'downloading', 'run');
-      log(p.name + ' (' + p.site + '/' + p.user + ')');
-      try {
-        const games = p.site === 'chesscom' ? await chesscomGames(p) : await lichessGames(p);
-        games.forEach(g => { g.d = CW.deriveGame(g); });
-        const acc = CW.style.fromGames(games, p.site);
-        const counted = Object.keys(acc.tc).reduce((s, t) => s + acc.tc[t].games, 0);
-        rows[p.id].games.textContent = counted;
-        if (counted < MIN_GAMES) { status(p, 'too few games (' + counted + '), left out', 'bad'); log('  only ' + counted + ' games'); }
-        else { built.push({ id: p.id, name: p.name, site: p.site, user: p.user, games: counted, acc: CW.style.pack(acc) }); status(p, 'done', 'ok'); log('  ' + counted + ' games'); }
-      } catch (e) {
-        status(p, 'failed: ' + e.message, 'bad');
-        log('  failed: ' + e.message);
+      if (!rows[p.id].cb.checked) { delete built[p.id]; status(p, 'left out'); continue; }
+      if (built[p.id] && !redo) continue;
+      const tries = [[p.site, p.user]].concat(p.also || []);
+      let why = [];
+      for (const [site, user] of tries) {
+        try {
+          const r = await tryAccount(p, site, user);
+          if (r.profile) { built[p.id] = r.profile; fresh++; status(p, 'done', 'ok'); why = null; break; }
+          why.push(user + ': ' + r.why);
+        } catch (e) {
+          why.push(user + ': failed, ' + e.message);
+          log('  failed: ' + e.message);
+        }
+        await sleep(GAP_MS);
       }
+      if (why) { status(p, 'left out (' + why.join('; ') + ')', 'bad'); if (!redo && current(prior[p.id])) built[p.id] = prior[p.id]; }
       await sleep(GAP_MS);
     }
-    $('sum').textContent = built.length + ' profiles in ' + Math.round((Date.now() - t0) / 60000) + ' min';
-    $('save').disabled = !built.length;
+    const n = Object.keys(built).length;
+    $('sum').textContent = fresh + ' new, ' + n + ' in all, in ' + Math.round((Date.now() - t0) / 60000) + ' min';
+    $('save').disabled = !n;
   });
 
   $('save').addEventListener('click', () => {
     const body = '// Famous players\' style profiles for Chess Wrapped\'s style map. Generated by tools/pros.html on ' + new Date().toISOString().slice(0, 10) + '\n' +
       '// from each player\'s public online games of ' + YEAR + ' (up to ' + MAX_GAMES + ' most recent each). Only summed numbers are kept:\n' +
       '// no games, pictures or other personal data. Do not hand-edit; rebuild with tools/pros.html.\n' +
-      '(typeof window !== \'undefined\' ? window : globalThis).CW_PROS = ' + JSON.stringify({ built: new Date().toISOString().slice(0, 10), period: String(YEAR), list: built }) + ';\n';
+      '(typeof window !== \'undefined\' ? window : globalThis).CW_PROS = ' + JSON.stringify({ built: new Date().toISOString().slice(0, 10), period: String(YEAR), list: ROSTER.map(p => built[p.id]).filter(Boolean) }) + ';\n';
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([body], { type: 'text/javascript' }));
     a.download = 'pros.js';
