@@ -481,6 +481,22 @@
     return [].concat(axisWords(SM.wild, 'Wilder', 'Steadier'), [' and '], axisWords(SM.speed, 'faster', 'more deliberate'),
       [' of lichess players rated around ' + SM.bandLabel + '.']);
   }
+  // what moves a player along each axis, in plain words (the recipe itself is AXES in js/style.js)
+  const AXIS_HOW = {
+    wild: {
+      title: 'Steady ↔ Wild',
+      short: [['Wild', 'checks, checkmates, gambits, kings castled on opposite sides.'], ['Steady', 'early queen trades, draws.']],
+      long: 'Wild is sharp, forcing chess: lots of checks, wins by checkmate, gambits, and kings castled on opposite sides (where both players usually go for the other king). Steady pulls the other way: queens traded by move 25, and draws.'
+    },
+    speed: {
+      title: 'Deep ↔ Fast',
+      short: [['Fast', 'quicker time controls.'], ['Deep', 'more of your clock spent by move 10.']],
+      long: 'Fast is choosing quick time controls and getting through the opening quickly. Deep is slower time controls and more of your clock spent by move 10. Only your own choices count: wins on time and time scrambles depend as much on your opponent, so they are left off.'
+    }
+  };
+  // the slide's key: one line per axis, each end with what pulls toward it (kept whole when a line wraps)
+  const axisHow = () => append(h('div', 'map-how'), ['wild', 'speed'].map(k =>
+    append(h('p'), AXIS_HOW[k].short.map(([end, what], i) => [i ? ' ' : '', append(h('span'), h('b', null, end), ': ' + what)]).flat())));
   function methodNote(R) {
     const ref = window.CW_STYLE_REF, m = ref && ref.meta;
     return 'Compared with lichess players of the same time control and rating band' + (m ? ' (a sample of ' + fmt(m.games) + ' rated games from ' + m.month + ', lichess open database)' : '') +
@@ -1049,12 +1065,12 @@
             h('div', 'cl-s', 'Closer than ' + pct99(top.closer * 100) + '% of players at your level' + (near[1] ? '. Then ' + near.slice(1, 3).map(p => p.name + ' at ' + pct99(p.closer * 100) + '%').join(' and ') + '.' : '.'))));
         append(c, h('div', 'spacer'), chip);
       }
-      append(c, rich('art-note map-line', styleLine(SM)));
+      append(c, append(h('div', 'map-foot'), rich('art-note map-line', styleLine(SM)), axisHow()));
       const draw = () => C.styleMap(slot, mapMe(R, SM, reg), mapFaces(near), { labels: near.slice(0, 3).map(p => p.id), accent: 'var(--acc)', max: 360 });
       onEnter(c, () => { draw(); state.proWatch.add(draw); });
       c._leave = () => state.proWatch.delete(draw);
       return c;
-    }, 12000);
+    }, 14000);
 
     // 24. coach notes
     if (R.insights.length && !(window.CW_NOTES && window.CW_NOTES.replaceCoach)) add(() => {
@@ -1362,8 +1378,8 @@
       const mapBox = h('div', 'map-box');
       const side = h('div', 'map-side');
       append(side, rich('map-sum', styleLine(SM)));
-      [['wild', 'Steady ↔ Wild'], ['speed', 'Deep ↔ Fast']].forEach(([k, title]) => {
-        const ax = SM[k];
+      ['wild', 'speed'].forEach(k => {
+        const ax = SM[k], title = AXIS_HOW[k].title;
         const t = h('table', 'parts');
         const head = h('tr');
         ['', 'You', 'Typical', 'Percentile'].forEach(x => head.appendChild(h('th', null, x)));
@@ -1380,7 +1396,7 @@
           tb.appendChild(row);
         });
         t.appendChild(tb);
-        append(side, h('h4', null, title + ': ' + ordinal(pct99(ax.pct)) + ' percentile'), t);
+        append(side, h('h4', null, title + ': ' + ordinal(pct99(ax.pct)) + ' percentile'), h('p', 'axis-how', AXIS_HOW[k].long), t);
       });
       if (near.length) {
         const ol = h('ol', 'near-list');
