@@ -15,15 +15,15 @@ It is a static site. Everything runs in your browser against the two sites' publ
 - Best and worst day (rating gained or lost across all time controls)
 - When you play, when you win, and which part of the day your rating is made or lost in
 - Win / draw / loss, by colour, and how games ended (mate, flag, resignation)
-- Top opponents, your nemesis and your favourite opponent, with their profile pictures (or initials and Lichess flair) and titles
+- Top opponents, your nemesis and your favourite opponent, with their profile pictures (or initials and Lichess flair) and titles; hover a face for the name, click it for the profile. The rivalry card replays your nemesis's best win over you
 - Openings on the board: the main line you actually reach as White and Black, and what each one gained or cost in rating points
-- Win and loss streaks, biggest upset, comeback, fastest mate, each replayed move by move
+- Win and loss streaks (with everyone you beat on the way and the rating you climbed), biggest upset, comeback, fastest mate, each replayed move by move
 - A checkmate gallery: every mate classified (back rank, smothered, discovered, double check, by promotion, en passant, castling) with where the kings fell
 - Time scrambles, flags, clock left in wins and losses
 - En passant, promotions, castling, how far your king walked, and how you do once the queens come off
 - Accuracy, plus blunders, mistakes and average centipawn loss on Lichess games that were analysed
 - Sessions, and what happens after a win or a loss
-- A chess personality, with the number that earned it, and coach notes with the board positions they talk about
+- A chess personality with a % match, the number that earned it, and how close you came to every other title; plus coach notes with the board positions they talk about
 
 **Sound.** The story has its own soundtrack and sound effects: a wooden click for each move, a heavier one for captures, a chime for checkmate. All of it is synthesized in the browser with the Web Audio API (an original loop in A minor, no audio files, nothing to license). It starts with your first tap or key press, as browsers require; the speaker button or **M** turns it off, and that choice is remembered.
 
@@ -105,6 +105,7 @@ Notes are rendered as HTML because you write them yourself. `snapshots/` and `pe
 ## Limits, said plainly
 
 - **No engine analysis**, so no brilliant-move counts (see above). Accuracy is shown only where the site already analysed the game.
+- **Personality matches are judgement calls.** Each title is one number from your games (share of bullet, share of wins on time, and so on), scored from an ordinary player (0%) to the textbook case (90%), creeping toward 99% beyond that. The reference points are set by hand in `js/insights.js`, not measured across all players, so treat the percentages as a playful scale rather than a percentile.
 - **A few extra requests.** Besides the game archives, the page asks Chess.com for your all-time bests (`/pub/player/{user}/stats`) and Lichess for each time control's best and percentile (`/api/user/{user}/perf/{perf}`).
 - **Profile pictures are looked up live.** On Chess.com that is one public profile request (`/pub/player/{name}`) for each of up to about 45 people, four at a time; on Lichess, one bulk request (`/api/users`). The story waits at most six seconds for them; anyone not found by then gets an initials badge. Lichess has no profile pictures, only titles and each player's chosen flair icon. Snapshot pages look pictures up the same way when they are opened online.
 - **Lichess is slower for heavy players.** Its export API streams about 20 to 30 games a second for anonymous requests, so a 10,000-game year takes several minutes. The page shows progress and resumes if the stream is cut or rate-limited.

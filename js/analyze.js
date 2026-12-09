@@ -173,6 +173,7 @@
       hours: sum(games, g => g.d.duration || 0) / 3600e3,
       myMoves: sum(games, g => g.d.myMoves),
       daysPlayed: Object.keys(days).length,
+      spanDays: Math.max(1, Math.round((games[games.length - 1].end - games[0].end) / 864e5) + 1),
       opponents: new Set(games.map(g => g.oppKey)).size
     });
     R.totals.perDay = R.totals.games / R.totals.daysPlayed;
@@ -323,6 +324,16 @@
     const humans = oppList.filter(o => !o.isBot && o.games >= 3);
     R.nemesis = humans.filter(o => o.l > o.w).sort((a, b) => (b.l - b.w) - (a.l - a.w) || b.games - a.games)[0] || null;
     R.victim = humans.filter(o => o.w > o.l).sort((a, b) => (b.w - b.l) - (a.w - a.l) || b.games - a.games)[0] || null;
+    // the one game that sums up each rivalry: a checkmate if there was one, and a game of watchable length (about 30 moves)
+    const signature = (o, result) => {
+      if (!o) return;
+      const pool = games.filter(g => g.oppKey === o.key && g.result === result && g.moves.length >= 8);
+      const rank = g => (g.how === 'checkmate' ? 1e6 : 0) - Math.abs(g.moves.length - 60);
+      const g = pool.sort((a, b) => rank(b) - rank(a) || b.end - a.end)[0];
+      if (g) o.game = gameRef(g);
+    };
+    signature(R.nemesis, 'loss');
+    signature(R.victim, 'win');
     R.rematch = oppList.slice().sort((a, b) => b.bestDayGames - a.bestDayGames)[0];
     R.oneAndDone = oppList.filter(o => o.games === 1).length;
 
@@ -578,13 +589,16 @@
     let best = { win: null, loss: null }, run = null;
     const close = () => {
       if (!run) return;
-      if (!best[run.kind] || run.n > best[run.kind].n) best[run.kind] = { n: run.n, from: run.from, to: run.to, opps: run.opps };
+      if (!best[run.kind] || run.n > best[run.kind].n) best[run.kind] = { n: run.n, from: run.from, to: run.to, opps: run.opps, oppR: run.oppR, path: run.path };
     };
+    const oppR = g => (g.d && g.d.oppPre != null ? Math.round(g.d.oppPre) : g.oppRating != null ? Math.round(g.oppRating) : null);
+    const step = (run, g) => { run.path.push((run.path.length ? run.path[run.path.length - 1] : 0) + ((g.d && g.d.ratingDelta) || 0)); };
     games.forEach(g => {
       const kind = g.result === 'win' ? 'win' : g.result === 'loss' ? 'loss' : null;
-      if (run && run.kind === kind) { run.n++; run.to = g.end; run.opps.push(g.opp); return; }
+      if (run && run.kind === kind) { run.n++; run.to = g.end; run.opps.push(g.opp); run.oppR.push(oppR(g)); step(run, g); return; }
       close();
-      run = kind ? { kind: kind, n: 1, from: g.end, to: g.end, opps: [g.opp] } : null;
+      run = kind ? { kind: kind, n: 1, from: g.end, to: g.end, opps: [g.opp], oppR: [oppR(g)], path: [] } : null;
+      if (run) step(run, g);
     });
     close();
     return best;

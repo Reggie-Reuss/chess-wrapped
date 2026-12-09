@@ -205,7 +205,7 @@
   // an autoplaying board inside a story card
   function storyBoard(c, R, g, label, opts) {
     opts = opts || {};
-    const slot = h('div', 'board-slot' + (opts.small ? ' sm' : ''));
+    const slot = h('div', 'board-slot' + (opts.small ? ' sm' : opts.mid ? ' md' : ''));
     c.appendChild(slot);
     onEnter(c, () => {
       c._player = BD.player(slot, asGame(g), Object.assign({ autoplay: true, totalMs: 9000, controls: 'min', gif: gifMeta(R, g, label) }, opts));
@@ -266,11 +266,21 @@
     for (const ch of String(name || '').toLowerCase()) x = (x * 31 + ch.charCodeAt(0)) >>> 0;
     return FACE_TONES[x % FACE_TONES.length];
   }
-  // o: { cls, badge: false (no title badge), label: false (decorative) }
+  function profileUrl(name) {
+    const site = state.report && state.report.site;
+    if (!name || !site) return null;
+    return site === 'lichess' ? 'https://lichess.org/@/' + encodeURIComponent(name) : 'https://www.chess.com/member/' + encodeURIComponent(name);
+  }
+  // o: { cls, badge: false (no title badge), label: false (decorative: the name is printed beside it),
+  //      link: false (not a link to the profile), tip: hover text (defaults to the name) }
   function face(name, size, o) {
     o = o || {};
     const info = person(name);
-    const f = h('span', 'face' + (o.cls ? ' ' + o.cls : ''));
+    const url = o.link === false ? null : profileUrl(name);
+    const f = h(url ? 'a' : 'span', 'face' + (o.cls ? ' ' + o.cls : ''));
+    if (url) { f.href = url; f.target = '_blank'; f.rel = 'noopener'; }
+    const tip = o.tip || name;
+    if (tip && size >= 24) f.dataset.tip = tip;
     f.style.setProperty('--fs', size + 'px');
     f.style.setProperty('--tone', tone(name));
     f.appendChild(h('span', 'face-i', initials(name)));
@@ -290,16 +300,17 @@
       f.appendChild(fl);
     }
     if (info && info.title && size >= 30 && o.badge !== false) f.appendChild(h('span', 'face-title', info.title));
-    if (o.label === false) f.setAttribute('aria-hidden', 'true');
-    else { f.setAttribute('role', 'img'); f.setAttribute('aria-label', name + (info && info.title ? ' (' + info.title + ')' : '')); }
+    const who = name + (info && info.title ? ' (' + info.title + ')' : '');
+    if (o.label === false) { f.setAttribute('aria-hidden', 'true'); if (url) f.tabIndex = -1; }
+    else if (url) f.setAttribute('aria-label', who + ', profile on ' + siteName(state.report.site));
+    else { f.setAttribute('role', 'img'); f.setAttribute('aria-label', who); }
     return f;
   }
   function faceWall(list, n, size) {
     const wall = h('div', 'face-wall');
     list.slice(0, n).forEach((o, i) => {
-      const f = face(o.name, size || 44);
+      const f = face(o.name, size || 44, { tip: o.name + (o.games ? ' · ' + plural(o.games, 'game') : '') });
       f.style.animationDelay = (120 + i * 40) + 'ms';
-      f.title = o.name + (o.games ? ' · ' + plural(o.games, 'game') : '');
       wall.appendChild(f);
     });
     return wall;
@@ -313,15 +324,49 @@
     const side = n => append(h('div', 'fo-side'), face(n, 68), h('div', 'fo-name', n));
     return append(h('div', 'faceoff'), side(me), append(h('div', 'fo-mid'), h('div', 'fo-score', score), sub ? h('div', 'fo-sub', sub) : null), side(them));
   }
+  // a compact rival: face, label, name and record in one row
+  function rivalChip(name, label, sub, good) {
+    const p = h('div', 'pchip' + (good ? ' good' : ' bad'));
+    append(p, face(name, 46, { badge: false }), append(h('div', 'pchip-t'), h('div', 'pchip-l', label), h('div', 'pchip-n', name), sub ? h('div', 'pchip-s', sub) : null));
+    return p;
+  }
+  // rating points gained across a winning streak, win by win, and who stood in the way
+  function streakClimb(s) {
+    const pts = [0].concat(s.path || []);
+    const gain = pts[pts.length - 1];
+    const rs = (s.oppR || []).map((r, i) => ({ r: r, name: s.opps[i] })).filter(x => x.r != null);
+    if (!gain && !rs.length) return null;
+    const box = h('div', 'climb');
+    if (gain) {
+      // a staircase: one step per win, with a dot where each game landed
+      const lo = Math.min(0, ...pts), hi = Math.max(0, ...pts), span = Math.max(1, hi - lo);
+      const W = 360, H = 64, X = i => (i / Math.max(1, pts.length - 1)) * (W - 16) + 8, Y = v => 7 + (hi - v) / span * (H - 14);
+      const svg = svgEl('svg', { viewBox: '0 0 ' + W + ' ' + H, class: 'climb-line', 'aria-hidden': 'true' });
+      let d = 'M' + X(0).toFixed(1) + ',' + Y(pts[0]).toFixed(1);
+      for (let i = 1; i < pts.length; i++) d += ' H' + X(i).toFixed(1) + ' V' + Y(pts[i]).toFixed(1);
+      svgEl('path', { d: d + ' V' + H + ' H' + X(0).toFixed(1) + ' Z', class: 'climb-fill' }, svg);
+      svgEl('path', { d: d, class: 'climb-path' }, svg);
+      pts.forEach((v, i) => { if (i) svgEl('circle', { cx: X(i).toFixed(1), cy: Y(v).toFixed(1), r: 3.6, class: 'climb-dot' }, svg); });
+      append(box, append(h('div', 'climb-top'), h('span', null, 'Rating, win by win'), h('b', null, signed(gain))), svg);
+    }
+    if (rs.length) {
+      const top = rs.slice().sort((a, b) => b.r - a.r)[0];
+      const mean = Math.round(rs.reduce((t, x) => t + x.r, 0) / rs.length);
+      append(box, append(h('div', 'climb-foot'),
+        rich(null, ['Toughest: ', B(top.name), ' ' + fmt(top.r)]),
+        rich(null, ['Average opponent ', B(fmt(mean))])));
+    }
+    return box;
+  }
   // a headline with the opponent's face beside it
   function headFace(text, name) {
     return append(h('div', 'hl-row'), h('h2', 'headline', text), face(name, 54));
   }
-  function streakFaces(names, max) {
+  function streakFaces(names, max, ratings) {
     const g = h('div', 'streak-faces');
     names.slice(0, max).forEach((n, i) => {
-      const f = face(n, 50, { badge: false });
-      f.title = n;
+      const r = ratings && ratings[i];
+      const f = face(n, 54, { badge: false, tip: n + (r ? ' · ' + fmt(r) : '') });
       f.style.animationDelay = (150 + i * 70) + 'ms';
       const ok = h('span', 'face-win', '✓');
       ok.setAttribute('aria-hidden', 'true');
@@ -433,6 +478,28 @@
       row.appendChild(t);
     });
     return row;
+  }
+  // personality titles as a ranked list of match bars; the one you got is highlighted
+  const pctMatch = m => Math.round(m * 100) + '%';
+  function matchBars(list, mainKey, opts) {
+    opts = opts || {};
+    const ul = h('ul', 'mbars' + (opts.cls ? ' ' + opts.cls : ''));
+    const fills = [];
+    list.forEach(p => {
+      const li = h('li', p.key === mainKey ? 'main' : null);
+      const track = h('div', 'mb-track');
+      const fill = h('i');
+      track.appendChild(fill);
+      track.setAttribute('role', 'img');
+      track.setAttribute('aria-label', p.title + ': ' + pctMatch(p.match) + ' match');
+      fills.push([fill, p.match]);
+      append(li, append(h('div', 'mb-top'), h('span', 'mb-t', p.title.replace(/^The /, '')), h('b', 'mb-v', pctMatch(p.match))), track,
+        opts.why && p.why && (opts.why === 'all' || p.key !== mainKey) ? h('div', 'mb-why', p.why) : null);
+      ul.appendChild(li);
+    });
+    ul._go = () => fills.forEach(([f, m]) => { f.style.width = (m * 100).toFixed(1) + '%'; });
+    if (opts.now) ul._go();
+    return ul;
   }
   const PERSONA_PIECE = { speed: 'N', owl: 'B', bird: 'B', weekend: 'R', marathon: 'P', flagger: 'K', executioner: 'Q', comeback: 'R', loyal: 'B', slayer: 'N', devotee: 'P', steady: 'K', allround: 'Q' };
   function emblem(key) {
@@ -631,16 +698,30 @@
     }, 8000);
 
     // 11. nemesis and victim
+    const rivalGame = (R.nemesis && R.nemesis.game) || (R.victim && R.victim.game) || null;
     if (R.nemesis || R.victim) add(() => {
       const c = card('m-rose', 'q');
-      const duo = h('div', 'portrait-duo');
       const rec = o => o.w + '-' + o.d + '-' + o.l + ' (W-D-L) in ' + plural(o.games, 'game');
-      if (R.nemesis) duo.appendChild(portrait(R.nemesis.name, 'Your nemesis', rec(R.nemesis), false));
-      if (R.victim) duo.appendChild(portrait(R.victim.name, 'Your favourite opponent', rec(R.victim), true));
-      append(c, h('div', 'kicker', 'Rivalries'), h('h2', 'headline', R.nemesis ? R.nemesis.name + ' had your number.' : R.victim.name + ' could not solve you.'),
-        rich('sub', [R.nemesis && R.victim ? R.victim.name + ', on the other hand, could not solve you. ' : '', 'Among players you met at least three times.']), h('div', 'spacer'), duo);
+      const head = [h('div', 'kicker', 'Rivalries'), h('h2', 'headline', R.nemesis ? R.nemesis.name + ' had your number.' : R.victim.name + ' could not solve you.'),
+        rich('sub', [R.nemesis && R.victim ? R.victim.name + ', on the other hand, could not solve you. ' : '', rivalGame && R.nemesis && R.victim ? '' : 'Among players you met at least three times.'])];
+      if (!rivalGame) {
+        const duo = h('div', 'portrait-duo');
+        if (R.nemesis) duo.appendChild(portrait(R.nemesis.name, 'Your nemesis', rec(R.nemesis), false));
+        if (R.victim) duo.appendChild(portrait(R.victim.name, 'Your favourite opponent', rec(R.victim), true));
+        append(c, ...head, h('div', 'spacer'), duo);
+        return c;
+      }
+      const duo = h('div', 'pchip-duo' + (R.nemesis && R.victim ? '' : ' one'));
+      const short = o => o.w + 'W ' + o.d + 'D ' + o.l + 'L';
+      if (R.nemesis) duo.appendChild(rivalChip(R.nemesis.name, 'Your nemesis', short(R.nemesis), false));
+      if (R.victim) duo.appendChild(rivalChip(R.victim.name, 'Favourite opponent', short(R.victim), true));
+      const g = rivalGame, lost = g.result === 'loss';
+      const note = (lost ? 'How ' + g.opp + ' beat you' : 'How you beat ' + g.opp) + ': ' + howWord[g.how] + ' in ' + moveCount(g) + ' moves, ' + fmtDate(g.end) + '.';
+      append(c, ...head, h('div', 'spacer'), duo, h('div', 'spacer'), h('div', 'art-note rival-note', note));
+      storyBoard(c, R, g, lost ? 'Nemesis' : 'Favourite opponent', { mid: true });
+      c.appendChild(append(h('div', 'link-row'), gameLink(g)));
       return c;
-    });
+    }, rivalGame ? boardMs(rivalGame) : undefined);
 
     // 12. openings on the board
     const tw = R.openings.white.find(o => o.line && o.line.length >= 2), tb = R.openings.black.find(o => o.line && o.line.length >= 2);
@@ -678,7 +759,9 @@
       append(c, h('div', 'kicker', 'On a roll'), h('div', 'hero', String(s.win.n)), h('h2', 'headline', 'wins in a row.'),
         rich('sub', ['Your longest winning streak, ' + (fmtDate(s.win.from) === fmtDate(s.win.to) ? 'all on ' + fmtDate(s.win.from) : 'from ' + fmtDate(s.win.from) + ' to ' + fmtDate(s.win.to)) + '.']),
         h('div', 'spacer'),
-        s.win.opps && s.win.opps.length >= 3 ? append(h('div', 'art'), streakFaces(s.win.opps, 15), h('div', 'art-note', 'Everyone who fell along the way, in order')) : null,
+        s.win.opps && s.win.opps.length >= 3 ? append(h('div', 'art'), streakFaces(s.win.opps, 15, s.win.oppR), h('div', 'art-note', 'Everyone who fell along the way, in order')) : null,
+        h('div', 'spacer'),
+        streakClimb(s.win),
         h('div', 'spacer'),
         append(h('div', 'duo'),
           s.loss ? tile('Longest losing streak', String(s.loss.n), 'We do not talk about ' + fmtDate(s.loss.from) + '.') : null,
@@ -809,11 +892,15 @@
     if (R.persona) add(() => {
       const c = card('m-fuchsia', null);
       const P = R.persona;
-      const also = h('ul', 'also');
-      P.traits.forEach((t, i) => also.appendChild(append(h('li'), h('b', null, t), P.traitWhy && P.traitWhy[i] ? h('span', null, P.traitWhy[i]) : null)));
-      append(c, h('div', 'kicker', 'Your chess personality'), emblem(P.key), h('div', 'hero sm persona-title', P.title), h('p', 'sub', P.line),
-        P.why ? h('p', 'evidence', P.why + '.') : null,
-        h('div', 'spacer'), P.traits.length ? h('div', 'kicker', 'Also a little bit of') : null, P.traits.length ? also : null);
+      const list = (P.match != null ? [{ key: P.key, title: P.title, match: P.match, why: P.why }] : []).concat(P.runners || []).slice(0, 5);
+      const bars = list.length ? matchBars(list, P.key, { why: true }) : null;
+      const em = emblem(P.key);
+      em.classList.add('sm');
+      append(c, h('div', 'kicker', 'Your chess personality'), em, h('div', 'hero sm persona-title', P.title),
+        P.match != null ? h('div', 'match-big', pctMatch(P.match) + ' match') : null,
+        h('p', 'sub', P.line), P.why ? h('p', 'evidence', P.why + '.') : null,
+        h('div', 'spacer'), bars ? h('div', 'kicker', P.match != null ? 'And the titles you nearly got' : 'Your closest matches') : null, bars);
+      if (bars) onEnter(c, () => setTimeout(() => bars._go(), 350));
       return c;
     }, 8000);
 
@@ -891,7 +978,7 @@
       append(btns, dl, rep, again);
       onEnter(c, () => { if (CW.sound) CW.sound.finale(); });
       append(c, face(R.user, 60, { cls: 'me' }), h('div', 'kicker', yearLabel + ' · ' + siteName(R.site)), h('h2', 'headline', R.user + '’s year in chess'),
-        R.persona ? h('span', 'pill', R.persona.title) : null, grid, h('div', 'spacer'), btns);
+        R.persona ? h('span', 'pill', R.persona.title + (R.persona.match != null ? ' · ' + pctMatch(R.persona.match) : '')) : null, grid, h('div', 'spacer'), btns);
       return c;
     }, 0);
     return cards;
@@ -1012,6 +1099,7 @@
     });
     const release = () => { clearTimeout(holdT); state.holding = false; };
     story.addEventListener('pointerup', release);
+    story.addEventListener('click', ev => { if (ev.target.closest('a.face')) { state.paused = true; updatePauseBtn(); } });
     story.addEventListener('pointercancel', release);
     story.addEventListener('pointerleave', release);
     // pause while reading a chart
@@ -1108,6 +1196,13 @@
       stat('Opponents', fmt(R.totals.opponents), pct(R.oneAndDone / Math.max(1, R.totals.opponents)) + ' played once'),
       stat('Moves made', fmt(R.totals.myMoves), 'about ' + Math.round(R.fun.avgMoves) + ' a game')));
     grid.appendChild(ov);
+    if (R.persona && R.persona.all && R.persona.all.length) {
+      const P = R.persona;
+      const pc = rcard('', 'Your chess personality: ' + P.title + (P.match != null ? ' (' + pctMatch(P.match) + ' match)' : ''),
+        'Each title is one number from your games, scored from an ordinary player (0%) to the textbook case (90%); beyond that it creeps toward 99%. Those reference points are our judgement calls, not site-wide statistics. A title needs a 40% match to be yours; titles without enough games to judge are left out.');
+      pc.appendChild(matchBars(P.all, P.key, { why: 'all', cls: 'cols', now: true }));
+      grid.appendChild(pc);
+    }
     const tcCard = rcard('half', 'What you played', 'Share of games by time control.');
     chartSlot(tcCard, slot => C.classBar(slot, R.classes));
     tcCard.appendChild(C.table(['Time control', 'Games', 'Share', 'Win rate', 'Hours', 'Usual clock'], R.classes.map(c => [c.label, fmt(c.games), pct(c.share), pct(c.winRate), fmt(c.hours), c.topTc])));
@@ -1418,7 +1513,10 @@
       x.fillStyle = '#ffffff';
       x.font = font(800, fitSize(x, R.user, 740, 112, 56));
       x.fillText(R.user, 80, 262);
-      if (R.persona) { x.fillStyle = '#c7ccd4'; x.font = font(600, 42); x.fillText(R.persona.title, 80, 330); }
+      if (R.persona) {
+        x.font = font(600, 42); x.fillStyle = '#c7ccd4'; x.fillText(R.persona.title, 80, 330);
+        if (R.persona.match != null) { const tw = x.measureText(R.persona.title).width; x.fillStyle = '#34d399'; x.font = font(700, 34); x.fillText(pctMatch(R.persona.match) + ' match', 80 + tw + 24, 330); }
+      }
       const cells = [
         ['Games', fmt(R.totals.games)],
         ['Win rate', pct(R.totals.winRate)],

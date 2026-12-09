@@ -26,32 +26,48 @@
 
   /* ---------------- persona ---------------- */
 
+  // Each personality is one number from your games, placed between two anchors:
+  // `lo` is an ordinary player (0% match) and `hi` is the textbook case (90%);
+  // past the textbook case the match creeps toward 99% instead of clipping, so
+  // extreme players still rank. The anchors are judgement calls, not population
+  // statistics; `null` means too few games to say. A title needs 40% to be yours.
   const PERSONAS = [
     { key: 'speed', title: 'The Speed Demon', line: 'Bullet is your native language. Thinking is for people with more than a minute.',
-      score: R => share(R, ['bullet', 'ultrabullet']) / 0.6 },
+      lo: 0.10, hi: 0.85, metric: R => share(R, ['bullet', 'ultrabullet']) },
     { key: 'owl', title: 'The Night Owl', line: 'Your best ideas (and worst blunders) arrive after 10pm.',
-      score: R => part(R, 'night').share / 0.3 },
+      lo: 0.08, hi: 0.45, metric: R => part(R, 'night').share },
     { key: 'bird', title: 'The Early Bird', line: 'Coffee, then a few games before the world wakes up.',
-      score: R => part(R, 'morning').share / 0.3 },
+      lo: 0.12, hi: 0.45, metric: R => part(R, 'morning').share },
     { key: 'weekend', title: 'The Weekend Warrior', line: 'Weekdays are for work. Saturdays are for the board.',
-      score: R => R.weekend.share / 0.45 },
+      lo: 2 / 7, hi: 0.60, metric: R => R.weekend.share },
     { key: 'marathon', title: 'The Marathoner', line: 'One more game. Then one more. Then the sun is up.',
-      score: R => R.sessions.longest ? Math.max(R.sessions.avgGames / 8, R.sessions.longest.games / 60) : 0 },
+      lo: 0, hi: 1, metric: R => R.sessions.longest ? Math.max((R.sessions.avgGames - 2) / 8, (R.sessions.longest.games - 10) / 70) : null },
     { key: 'flagger', title: 'The Clock Assassin', line: "Who needs checkmate when your opponent's clock can do it for you?",
-      score: R => R.totals.w >= 20 ? (R.how.win.timeout || 0) / R.totals.w / 0.3 : 0 },
+      lo: 0.10, hi: 0.60, metric: R => R.totals.w >= 20 ? (R.how.win.timeout || 0) / R.totals.w : null },
     { key: 'executioner', title: 'The Executioner', line: 'You do not wait for resignations. You finish the job.',
-      score: R => R.totals.w >= 20 ? (R.how.win.checkmate || 0) / R.totals.w / 0.45 : 0 },
+      lo: 0.15, hi: 0.60, metric: R => R.totals.w >= 20 ? (R.how.win.checkmate || 0) / R.totals.w : null },
     { key: 'comeback', title: 'The Comeback Kid', line: 'Down a rook? You call that a warm-up.',
-      score: R => R.totals.w >= 20 ? R.material.comebacks / R.totals.w / 0.15 : 0 },
+      lo: 0.03, hi: 0.30, metric: R => R.totals.w >= 20 ? R.material.comebacks / R.totals.w : null },
     { key: 'loyal', title: 'The Creature of Habit', line: 'You found your opening and you are not letting go.',
-      score: R => { const o = R.openings.white[0]; return o && R.color.white.games >= 20 ? o.games / R.color.white.games / 0.55 : 0; } },
+      lo: 0.20, hi: 0.85, metric: R => { const o = R.openings.white[0]; return o && R.color.white.games >= 20 ? o.games / R.color.white.games : null; } },
     { key: 'slayer', title: 'The Giant Slayer', line: 'Higher-rated opponents keep finding out the hard way.',
-      score: R => { const b = R.vsStrength.find(x => x.key === 'much-higher'); return b && b.games >= 15 ? b.winRate / 0.4 : 0; } },
+      lo: 0.15, hi: 0.50, metric: R => { const b = R.vsStrength.find(x => x.key === 'much-higher'); return b && b.games >= 15 ? b.winRate : null; } },
     { key: 'devotee', title: 'The Daily Devotee', line: 'Chess is not a hobby for you. It is a habit.',
-      score: R => R.totals.daysPlayed / 220 },
+      lo: 0.20, hi: 0.90, metric: R => R.totals.daysPlayed / Math.max(60, R.totals.spanDays || 365) },
     { key: 'steady', title: 'The Unbothered', line: 'A loss does not rattle you. You just queue the next one.',
-      score: R => { const s = R.sessions; return s.afterLoss.games >= 40 && s.afterWin.games >= 40 && s.afterLoss.winRate >= s.afterWin.winRate ? 1.05 : 0; } }
+      // score against Elo expectation after a loss minus after a win: matchmaking hands you easier games after a loss
+      lo: -0.04, hi: 0.12, metric: R => { const s = R.sessions; return s.afterLoss.games >= 40 && s.afterWin.games >= 40 && s.afterLoss.vsExpected != null && s.afterWin.vsExpected != null ? s.afterLoss.vsExpected - s.afterWin.vsExpected : null; } }
   ];
+  const QUALIFY = 0.4;
+  function match(p, R) {
+    let m = null;
+    try { m = p.metric(R); } catch (e) { m = null; }
+    if (m == null || !isFinite(m)) return null;
+    const x = (m - p.lo) / (p.hi - p.lo);
+    if (x <= 0) return 0;
+    // 99% at most: nobody is all one thing
+    return x <= 1 ? 0.9 * x : Math.min(0.99, 0.9 + 0.09 * (1 - Math.exp(-2 * (x - 1))));
+  }
   function share(R, keys) { return R.classes.filter(c => keys.indexOf(c.key) >= 0).reduce((s, c) => s + c.share, 0); }
   function part(R, key) { return R.dayParts.find(p => p.key === key); }
 
@@ -68,17 +84,27 @@
     comeback: R => n(R.material.comebacks) + ' wins from a rook down or worse',
     loyal: R => 'The ' + R.openings.white[0].name + ' in ' + pct(R.openings.white[0].games / R.color.white.games) + ' of your White games',
     slayer: R => pct(R.vsStrength.find(x => x.key === 'much-higher').winRate) + ' won against players rated far above you',
-    devotee: R => n(R.totals.daysPlayed) + ' days at the board',
+    devotee: R => n(R.totals.daysPlayed) + ' days at the board, out of ' + n(Math.max(R.totals.daysPlayed, R.totals.spanDays || 0)),
     steady: R => pct(R.sessions.afterLoss.winRate) + ' won right after a loss, ' + pct(R.sessions.afterWin.winRate) + ' after a win'
   };
 
   CW.persona = function (R) {
-    const ranked = PERSONAS.map(p => ({ key: p.key, title: p.title, line: p.line, s: p.score(R) || 0 }))
-      .filter(p => p.s >= 1).sort((a, b) => b.s - a.s);
-    const main = ranked[0] || { key: 'allround', title: 'The All-Rounder', line: 'No single habit defines you. You just play.', s: 1 };
     const why = p => { try { return WHY[p.key] ? WHY[p.key](R) : null; } catch (e) { return null; } };
-    return { key: main.key, title: main.title, line: main.line, why: why(main), traits: ranked.slice(1, 4).map(p => p.title), traitWhy: ranked.slice(1, 4).map(why) };
+    const ranked = PERSONAS.map(p => ({ key: p.key, title: p.title, line: p.line, match: match(p, R) }))
+      .filter(p => p.match != null).sort((a, b) => b.match - a.match);
+    const top = ranked[0];
+    const main = top && top.match >= QUALIFY ? top : { key: 'allround', title: 'The All-Rounder', line: 'No single habit defines you. You just play.', match: null };
+    const rest = ranked.filter(p => p !== main);
+    const runners = rest.slice(0, 4).map(p => ({ key: p.key, title: p.title, match: p.match, why: why(p) }));
+    const traits = rest.filter(p => p.match >= QUALIFY).slice(0, 3);
+    return {
+      key: main.key, title: main.title, line: main.line, why: why(main), match: main.match,
+      runners: runners,
+      all: ranked.map(p => ({ key: p.key, title: p.title, match: p.match, why: why(p) })),
+      traits: traits.map(p => p.title), traitWhy: traits.map(why)
+    };
   };
+  CW.PERSONAS = PERSONAS.map(p => ({ key: p.key, title: p.title, lo: p.lo, hi: p.hi }));
 
   /* ---------------- coach notes ---------------- */
 
