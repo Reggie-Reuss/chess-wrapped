@@ -136,11 +136,16 @@
     state.report = report;
     // profile pictures: whatever a snapshot carries, then a live lookup (never more than a few seconds)
     state.people = Object.assign({}, (window.CW_SNAPSHOT && window.CW_SNAPSHOT.people) || {});
+    state.proPeople = {};
+    state.proWatch.clear();
     state.peopleDone = !(CW.people && navigator.onLine !== false);
     if (CW.people) CW.people.cancel();
     if (CW.people && navigator.onLine !== false) {
       setProgress(0.98, 'Finding the faces across the board');
       try { await CW.people.lookup(report.site, CW.people.wanted(report), { into: state.people, budgetMs: 6000 }); } catch (e) { /* initials it is */ }
+      // the famous players' pictures for the style map (their Chess.com accounts; Lichess has no pictures)
+      const proNames = ((window.CW_PROS && window.CW_PROS.list) || []).filter(p => p.site === 'chesscom').map(p => p.user);
+      CW.people.lookup('chesscom', proNames, { into: state.proPeople, gapMs: 350, onDone: () => state.proWatch.forEach(f => f()) }).catch(() => {});
       // then, quietly and one request at a time, where everyone else is from (for the country cards)
       CW.people.lookup(report.site, CW.people.everyone(report, 600), {
         into: state.people, gapMs: report.site === 'lichess' ? 1000 : 350, onUpdate: peopleChanged,
@@ -282,7 +287,7 @@
   //      link: false (not a link to the profile), tip: hover text (defaults to the name) }
   function face(name, size, o) {
     o = o || {};
-    const info = person(name);
+    const info = o.info || person(name);
     const url = o.link === false ? null : profileUrl(name);
     const f = h(url ? 'a' : 'span', 'face' + (o.cls ? ' ' + o.cls : ''));
     if (url) { f.href = url; f.target = '_blank'; f.rel = 'noopener'; }
@@ -387,6 +392,7 @@
   /* ---------------- countries ---------------- */
   // anything listening for more people to be looked up (the country card and report table)
   state.peopleWatch = new Set();
+  state.proWatch = new Set(); // style maps, redrawn once the famous players' pictures are in
   let peopleT = null;
   function peopleChanged(now) {
     if (now === true) { clearTimeout(peopleT); peopleT = null; state.peopleWatch.forEach(f => f()); return; }
@@ -453,6 +459,20 @@
     }).filter(Boolean);
   }
   const pct99 = v => Math.max(1, Math.min(99, Math.round(v)));
+  // a famous player's looked-up profile (picture), when there is one
+  const proInfo = p => (p.site === 'chesscom' && state.proPeople && state.proPeople[String(p.user).toLowerCase()]) || null;
+  // the famous players as faces on the map: picture, else initials; `near` comes from CW.style.closest
+  function mapFaces(near) {
+    return near.map(p => {
+      const info = proInfo(p);
+      return Object.assign({}, p, { avatar: (info && info.avatar) || null, mono: initials(p.name), tone: tone(p.name),
+        more: p.closer != null ? 'Closer to you than ' + pct99(p.closer * 100) + '% of players at your level' : null });
+    });
+  }
+  function mapMe(R, SM, reg) {
+    const info = person(R.user);
+    return { x: SM.x, y: SM.y, label: 'You', sub: reg.name, avatar: (info && info.avatar) || null };
+  }
   function axisWords(ax, hi, lo) {
     const p = Math.round(ax.pct);
     return p >= 50 ? [hi + ' than ', B(Math.min(99, p) + '%')] : [lo + ' than ', B(Math.min(99, 100 - p) + '%')];
@@ -682,20 +702,35 @@
       return c;
     }, 11000);
 
-    // 5. month by month and every day you played, on one card
+    // 5. when you play: the months and every day you played, then the hours, on one card
     add(() => {
       const c = card('m-teal', 'b');
-      const bm = R.busiestMonth, perf = R.bestPerfMonth, st = R.dayStreak;
+      const bm = R.busiestMonth, st = R.dayStreak;
+      const top = R.dayParts.slice().sort((a, b) => b.games - a.games)[0];
+      const peakHour = R.hours.slice().sort((a, b) => b.games - a.games)[0];
+      const byRating = R.dayParts.filter(x => x.games >= 40).sort((a, b) => b.rating - a.rating);
+      const kind = byRating.length >= 2 && byRating[0].rating > 0 && byRating[byRating.length - 1].rating < 0 ? [byRating[0], byRating[byRating.length - 1]] : null;
+      const WHEN = { night: 'late at night', morning: 'in the morning', afternoon: 'in the afternoon', evening: 'in the evening' };
+      const MANY = { night: 'late nights', morning: 'mornings', afternoon: 'afternoons', evening: 'evenings' };
       const p = panel('Every day of ' + R.year + ' · games each month');
-      append(c, h('div', 'kicker', 'Month by month'), h('h2', 'headline', monthName(bm.month) + ' was your busiest month.'),
-        rich('sub', [B(plural(bm.games, 'game')), ', ' + pct(bm.games / R.totals.games) + ' of your year', bm.delta ? [', ', B(signed(bm.delta)), ' rating'] : null, '. ',
-          B(plural(R.totals.daysPlayed, 'day')), ' at the board', st && st.n > 1 ? ['; your longest run was ', B(st.n + ' days in a row'), ' (' + fmtDay(st.from) + ' to ' + fmtDay(st.to) + ')'] : null, '.',
-          perf ? [' Best month on the board: ', B(monthName(perf.month)), ' (performance ' + fmt(perf.perf) + ' in ' + perf.timeClass.toLowerCase() + ').'] : null]),
+      const calSlot = h('section', 'chart-slot'), hourSlot = h('section', 'chart-slot');
+      append(p, calSlot, h('div', 'panel-title second', 'Games by the hour you started them'), hourSlot);
+      append(c, h('div', 'kicker', 'When you play'), h('h2', 'headline', monthName(bm.month) + ', mostly ' + (WHEN[top.key] || top.label.toLowerCase()) + '.'),
+        rich('sub', [B(plural(bm.games, 'game')), ' in ' + monthName(bm.month) + ', ' + pct(bm.games / R.totals.games) + ' of your year; ',
+          B(plural(R.totals.daysPlayed, 'day')), ' at the board', st && st.n > 1 ? [', ', B(st.n + ' in a row'), ' at best'] : null, '. ',
+          B(pct(top.share)), ' of your games started ' + top.hint + ', most of all around ', B(C.hourLabel(peakHour.hour)), '.',
+          kind ? [' Your rating liked ' + MANY[kind[0].key] + ' (', B(signed(kind[0].rating)), ') and not ' + MANY[kind[1].key] + ' (', B(signed(kind[1].rating)), ').'] : null]),
         h('div', 'spacer'), p);
       const totals = R.months.map(m => m.games);
-      onEnter(c, () => C.calendarMonths(append(p, h('div')).lastChild, R.calendar, R.year, { cols: 3, maxCell: 11, totals: totals, highlight: bm.month, through: R.partialYear ? new Date(R.through).getMonth() : 11 }));
+      onEnter(c, () => {
+        C.calendarMonths(calSlot, R.calendar, R.year, { cols: 4, maxCell: 9, totals: totals, highlight: bm.month, through: R.partialYear ? new Date(R.through).getMonth() : 11 });
+        C.columns(hourSlot, R.hours.map(x => ({
+          label: x.hour % 6 === 0 ? C.hourLabel(x.hour) : '', title: C.hourLabel(x.hour), value: x.games,
+          tip: [{ value: fmt(x.games), label: 'games' }, { value: pct(x.games ? x.w / x.games : null), label: 'won' }, { value: signed(x.rating || 0), label: 'rating' }]
+        })), { height: 92, label: 'Games by hour' });
+      });
       return c;
-    }, 11000);
+    }, 15000);
 
     // 7. best and worst day
     if (R.bestDay || R.worstDay) add(() => {
@@ -709,30 +744,6 @@
         h('div', 'spacer'), duo, h('p', 'sub', 'Rating change added up across all time controls that day.'));
       return c;
     });
-
-    // 8. when you play
-    add(() => {
-      const c = card('m-violet', 'b');
-      const parts = R.dayParts.slice().sort((a, b) => b.games - a.games);
-      const top = parts[0];
-      const ranked = R.dayParts.filter(x => x.games >= 25).sort((a, b) => b.winRate - a.winRate);
-      const byRating = R.dayParts.filter(x => x.games >= 40).sort((a, b) => b.rating - a.rating);
-      const peakHour = R.hours.slice().sort((a, b) => b.games - a.games)[0];
-      const p = panel('Games by hour you started them');
-      append(c, h('div', 'kicker', 'When you play'), h('h2', 'headline', top.label + ' is your time.'),
-        rich('sub', [B(pct(top.share)), ' of your games started ' + top.hint + ', most of all around ', B(C.hourLabel(peakHour.hour)), '. ',
-          ranked.length > 1 ? 'You win most in the ' + ranked[0].label.toLowerCase() + ' (' + pct(ranked[0].winRate) + ').' : '']),
-        h('div', 'spacer'), p);
-      if (byRating.length >= 2 && byRating[0].rating > 0 && byRating[byRating.length - 1].rating < 0) {
-        const b = byRating[0], w = byRating[byRating.length - 1];
-        c.appendChild(append(h('div', 'duo'), tile('Best hours for rating', signed(b.rating), b.label + ' · ' + plural(b.games, 'game'), true), tile('Worst hours for rating', signed(w.rating), w.label + ' · ' + plural(w.games, 'game'))));
-      }
-      onEnter(c, () => C.columns(append(p, h('div')).lastChild, R.hours.map(x => ({
-        label: x.hour % 6 === 0 ? C.hourLabel(x.hour) : '', title: C.hourLabel(x.hour), value: x.games,
-        tip: [{ value: fmt(x.games), label: 'games' }, { value: pct(x.games ? x.w / x.games : null), label: 'won' }, { value: signed(x.rating || 0), label: 'rating' }]
-      })), { height: 130, label: 'Games by hour' }));
-      return c;
-    }, 9000);
 
     // 9. results and how games end
     add(() => {
@@ -1029,17 +1040,19 @@
       const SM = R.style, reg = CW.style.region(SM);
       const c = card('m-blue', 'N');
       const pros = placedPros(R), near = CW.style.closest(SM, pros);
-      const slot = h('div', 'map-slot');
+      const slot = h('div', 'map-slot interactive hold');
       append(c, h('div', 'kicker', 'Your style map'), h('h2', 'headline', reg.name + '.'), h('p', 'sub', reg.line), h('div', 'spacer'), slot);
       if (near.length) {
         const top = near[0];
-        const chip = append(h('div', 'closest'), face(top.name, 46, { link: false, badge: false, label: false }),
+        const chip = append(h('div', 'closest'), face(top.name, 46, { link: false, badge: false, label: false, info: proInfo(top) }),
           append(h('div', 'cl-t'), h('div', 'cl-l', 'Best style match'), h('div', 'cl-n', top.name),
             h('div', 'cl-s', 'Closer than ' + pct99(top.closer * 100) + '% of players at your level' + (near[1] ? '. Then ' + near.slice(1, 3).map(p => p.name + ' at ' + pct99(p.closer * 100) + '%').join(' and ') + '.' : '.'))));
         append(c, h('div', 'spacer'), chip);
       }
       append(c, rich('art-note map-line', styleLine(SM)));
-      onEnter(c, () => C.styleMap(slot, { x: SM.x, y: SM.y, label: 'You', sub: reg.name }, pros, { labels: near.slice(0, 3).map(p => p.id), accent: 'var(--acc)', max: 360 }));
+      const draw = () => C.styleMap(slot, mapMe(R, SM, reg), mapFaces(near), { labels: near.slice(0, 3).map(p => p.id), accent: 'var(--acc)', max: 360 });
+      onEnter(c, () => { draw(); state.proWatch.add(draw); });
+      c._leave = () => state.proWatch.delete(draw);
       return c;
     }, 12000);
 
@@ -1233,7 +1246,7 @@
     let holdT = null;
     const story = document.querySelector('.story');
     story.addEventListener('pointerdown', ev => {
-      if (ev.target.closest('.panel, a, button, .icon-btn, .cwb-player, input')) return;
+      if (ev.target.closest('.panel, .hold, a, button, .icon-btn, .cwb-player, input')) return;
       holdT = setTimeout(() => { state.holding = true; state.suppress = true; }, 220);
     });
     const release = () => { clearTimeout(holdT); state.holding = false; };
@@ -1242,8 +1255,8 @@
     story.addEventListener('pointercancel', release);
     story.addEventListener('pointerleave', release);
     // pause while reading a chart
-    story.addEventListener('pointerover', ev => { if (ev.target.closest('.panel')) state.holding = true; });
-    story.addEventListener('pointerout', ev => { if (ev.target.closest('.panel') && !(ev.relatedTarget && ev.relatedTarget.closest && ev.relatedTarget.closest('.panel'))) state.holding = false; });
+    story.addEventListener('pointerover', ev => { if (ev.target.closest('.panel, .hold')) state.holding = true; });
+    story.addEventListener('pointerout', ev => { if (ev.target.closest('.panel, .hold') && !(ev.relatedTarget && ev.relatedTarget.closest && ev.relatedTarget.closest('.panel, .hold'))) state.holding = false; });
     document.addEventListener('keydown', ev => {
       if ($('view-story').hidden) return;
       if (ev.target.closest && ev.target.closest('svg, input, select, .cwb')) return;
@@ -1376,7 +1389,9 @@
       }
       append(wrap, mapBox, side);
       sc.appendChild(wrap);
-      state.reportDraw.push(() => C.styleMap(mapBox, { x: SM.x, y: SM.y, label: 'You', sub: reg.name }, pros, { labels: near.slice(0, 5).map(p => p.id), accent: '#34d399', max: 460 }));
+      const drawMap = () => C.styleMap(mapBox, mapMe(R, SM, reg), mapFaces(near), { labels: near.slice(0, 5).map(p => p.id), accent: '#34d399', max: 460 });
+      state.reportDraw.push(drawMap);
+      state.proWatch.add(() => { if (mapBox.firstChild) drawMap(); });
       grid.appendChild(sc);
     }
     const tcCard = rcard('half', 'What you played', 'Share of games by time control.');

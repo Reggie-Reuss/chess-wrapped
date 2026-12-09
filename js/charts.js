@@ -55,10 +55,20 @@
     return tip;
   }
   // rows: [{ value, label, key: colour or null }]
-  function showTip(x, y, title, rows) {
+  // img: an optional picture shown beside the title
+  function showTip(x, y, title, rows, img) {
     const t = tooltip();
     t.textContent = '';
-    if (title) t.appendChild(h('div', 'cw-tip-title', title));
+    if (title && img) {
+      const head = h('div', 'cw-tip-head');
+      const pic = h('img', 'cw-tip-face');
+      pic.alt = ''; pic.referrerPolicy = 'no-referrer';
+      pic.addEventListener('error', () => pic.remove());
+      pic.src = img;
+      head.appendChild(pic);
+      head.appendChild(h('div', 'cw-tip-title', title));
+      t.appendChild(head);
+    } else if (title) t.appendChild(h('div', 'cw-tip-title', title));
     rows.forEach(r => {
       const row = h('div', 'cw-tip-row');
       if (r.key) { const k = h('span', 'cw-tip-key'); k.style.background = r.key; row.appendChild(k); }
@@ -431,8 +441,11 @@
   }
 
   /* ---------------- style map: two axes, you and the famous players ---------------- */
-  // me: { x, y, label }; others: [{ id, name, x, y, sub }]; opts: { labels: [ids to name on the map], accent, compact }
+  // me: { x, y, label, sub, avatar }; others: [{ id, name, x, y, sub, more, avatar, mono, tone }];
+  // opts: { labels: [ids to name on the map], accent, compact, max }
   // x and y are z-scores (0 = typical at your level); the map shows about +-2.6.
+  // Each player is a small face: their profile picture when there is one, else initials.
+  let mapSeq = 0, mapTapHide = false;
   function styleMap(container, me, others, opts) {
     opts = opts || {};
     container.textContent = '';
@@ -463,9 +476,27 @@
     text(svg, X(0), pad - 9, 'Fast', { 'font-size': 10, 'text-anchor': 'middle' });
     text(svg, X(0), S - pad + 18, 'Deep', { 'font-size': 10, 'text-anchor': 'middle' });
     // famous players
+    const DOT = 7, DOT_ON = 8, ME = 9; // radii: everyone, the named matches, you
     const named = new Set(); // players whose name made it onto the map
     const hits = [], boxes = [], later = [];
     const mx = X(clamp(me.x)), my = Y(clamp(me.y)), acc = opts.accent || COLORS.ink;
+    const defs = el('defs', {}, svg), uid = 'cwm' + (++mapSeq);
+    let clipN = 0;
+    // a face: tinted disc with initials, the picture on top (it falls back to the initials if it fails)
+    const disc = (cx, cy, r, o, ring, ringW) => {
+      el('circle', { cx: cx, cy: cy, r: r + 1.2, fill: COLORS.surface }, svg);
+      const base = el('circle', { cx: cx, cy: cy, r: r, fill: o.tone || '#8a919c' }, svg);
+      if (o.fill) base.style.fill = o.fill; // a CSS colour such as var(--acc)
+      if (o.mono) text(svg, cx, cy + r * 0.34, o.mono, { 'text-anchor': 'middle', 'font-size': (r * 0.92).toFixed(1), 'font-weight': 700, fill: '#fff' });
+      if (o.avatar) {
+        const id = uid + '-' + (clipN++);
+        el('circle', { cx: cx, cy: cy, r: r }, el('clipPath', { id: id }, defs));
+        const img = el('image', { x: cx - r, y: cy - r, width: 2 * r, height: 2 * r, href: o.avatar, preserveAspectRatio: 'xMidYMid slice', 'clip-path': 'url(#' + id + ')' }, svg);
+        img.addEventListener('error', () => img.remove());
+      }
+      const rg = el('circle', { cx: cx, cy: cy, r: r, fill: 'none', 'stroke-width': ringW }, svg);
+      rg.style.stroke = ring;
+    };
     const lines = []; // leader lines already placed
     const over = (b, o) => b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0;
     // does line l pass through box o? (sampled every 2 px, ignoring its first `skip` px)
@@ -484,25 +515,25 @@
     // soft: the quadrant names may be covered when there is no other room
     const hit = (b, soft) => boxes.some(o => !(soft && o.q) && over(b, o)) || lines.some(l => through(l, b, 0));
     // every dot is an obstacle for the names
-    const meBox = { x0: mx - 9, x1: mx + 9, y0: my - 9, y1: my + 9 }, dotBox = {};
+    const mb = ME + 1.5, meBox = { x0: mx - mb, x1: mx + mb, y0: my - mb, y1: my + mb }, dotBox = {}, db = DOT + 1;
     boxes.push(...qBoxes, meBox,
       { x0: X(0) - 16, x1: X(0) + 16, y0: pad - 20, y1: pad - 4 }, { x0: X(0) - 16, x1: X(0) + 16, y0: S - pad + 6, y1: S - pad + 22 }); // "Fast" and "Deep"
-    (others || []).forEach(o => { const cx = X(clamp(o.x)), cy = Y(clamp(o.y)); boxes.push(dotBox[o.id] = { x0: cx - 5, x1: cx + 5, y0: cy - 5, y1: cy + 5 }); });
+    (others || []).forEach(o => { const cx = X(clamp(o.x)), cy = Y(clamp(o.y)); boxes.push(dotBox[o.id] = { x0: cx - db, x1: cx + db, y0: cy - db, y1: cy + db }); });
     const meName = me.label || 'You', mw = meName.length * 7 + 4;
-    const meAt = [[mx, my - 14, 'middle'], [mx, my + 24, 'middle'], [mx + 13, my + 4, 'start'], [mx - 13, my + 4, 'end']].map(([x, y, anchor]) => {
+    const meAt = [[mx, my - ME - 6, 'middle'], [mx, my + ME + 15, 'middle'], [mx + ME + 5, my + 4, 'start'], [mx - ME - 5, my + 4, 'end']].map(([x, y, anchor]) => {
       const x0 = anchor === 'middle' ? x - mw / 2 : anchor === 'start' ? x : x - mw;
       return { x: x, y: y, anchor: anchor, box: { x0: x0, x1: x0 + mw, y0: y - 11, y1: y + 2 } };
-    }).find(c => c.box.y0 > 2 && c.box.y1 < S - 2 && c.box.x0 > 2 && c.box.x1 < S - 2 && !hit(c.box)) || { x: mx, y: my < pad + 30 ? my + 24 : my - 14, anchor: 'middle', box: null };
+    }).find(c => c.box.y0 > 2 && c.box.y1 < S - 2 && c.box.x0 > 2 && c.box.x1 < S - 2 && !hit(c.box)) || { x: mx, y: my < pad + 30 ? my + ME + 15 : my - ME - 6, anchor: 'middle', box: null };
     if (meAt.box) boxes.push(meAt.box);
     // a name goes beside its dot, nudged up or down (and, in a crowd, a step farther out) until it
     // clears the names already placed; the nearest free spot wins. A name off its dot, or for a dot
     // hidden under yours, gets a thin leader line, which may not run through another dot, name or line
     // (the faint quadrant names excepted).
-    const spots = [];
-    [9, 24, 40].forEach(gap => [0, 12, -12, 24, -24, 36, -36, 48, -48].forEach(dy => spots.push({ gap: gap, dy: dy, cost: Math.abs(dy) + (gap - 9) * 1.2 })));
+    const spots = [], gap0 = DOT_ON + 4;
+    [gap0, gap0 + 15, gap0 + 31].forEach(gap => [0, 12, -12, 24, -24, 36, -36, 48, -48].forEach(dy => spots.push({ gap: gap, dy: dy, cost: Math.abs(dy) + (gap - gap0) * 1.2 })));
     spots.sort((a, b) => a.cost - b.cost);
     const place = (id, cx, cy, name) => {
-      const w = name.length * 5.9, pref = cx > S - pad - w - 14, under = Math.hypot(cx - mx, cy - my) <= 10;
+      const w = name.length * 5.9, pref = cx > S - pad - w - 14, under = Math.hypot(cx - mx, cy - my) <= ME + 3;
       for (const soft of [false, true]) {
         for (const s of spots) {
           for (const left of [pref, !pref]) {
@@ -511,7 +542,7 @@
             if (b.y0 < pad + 2 || b.y1 > S - pad - 2 || b.x0 < 4 || b.x1 > S - 4) continue;
             if (hit(b, soft)) continue;
             const ax = left ? cx - s.gap : cx + s.gap;
-            const l = (s.dy || s.gap > 9 || under) ? { x1: cx, y1: cy, x2: ax + (left ? 2 : -2), y2: cy + s.dy } : null;
+            const l = (s.dy || s.gap > gap0 || under) ?{ x1: cx, y1: cy, x2: ax + (left ? 2 : -2), y2: cy + s.dy } : null;
             if (l && (lines.some(m => cross(l, m)) ||
               boxes.some(o => o !== dotBox[id] && !(under && o === meBox) && !o.q && through(l, o, 4)))) continue;
             boxes.push(b);
@@ -531,29 +562,44 @@
       const at = place(o.id, X(clamp(o.x)), Y(clamp(o.y)), o.name);
       if (at) { later.push([at, o.name]); named.add(id); }
     });
-    // named dots are drawn last, on top
+    // the halo under you goes first, so nearby faces stay visible on top of it
+    el('circle', { cx: mx, cy: my, r: ME + 8, opacity: 0.18, class: 'cw-me-halo' }, svg).style.fill = acc;
+    // named faces are drawn last, on top, with a light ring
     (others || []).slice().sort((a, b) => (order.indexOf(a.id) + 1 || 1e9) - (order.indexOf(b.id) + 1 || 1e9)).reverse().forEach(o => {
       const cx = X(clamp(o.x)), cy = Y(clamp(o.y)), on = named.has(o.id);
-      el('circle', { cx: cx, cy: cy, r: on ? 5.5 : 4.5, fill: on ? COLORS.ink : '#8a919c', stroke: COLORS.surface, 'stroke-width': 2 }, svg);
-      hits.push({ cx: cx, cy: cy, title: o.name, rows: o.sub ? [{ value: '', label: o.sub }] : [] });
+      disc(cx, cy, on ? DOT_ON : DOT, o, on ? COLORS.ink : 'rgba(255,255,255,0.22)', on ? 1.6 : 1);
+      hits.push({ cx: cx, cy: cy, title: o.name, img: o.avatar, rows: (o.sub ? [{ value: '', label: o.sub }] : []).concat(o.more ? [{ value: '', label: o.more }] : []) });
     });
+    // leader lines start at the edge of the face
     later.forEach(([at]) => {
-      if (at.line) el('line', Object.assign({ stroke: COLORS.ink, 'stroke-opacity': 0.45, 'stroke-width': 1 }, at.line), svg);
+      if (!at.line) return;
+      const l = at.line, len = Math.hypot(l.x2 - l.x1, l.y2 - l.y1) || 1, r0 = DOT_ON + 1;
+      if (len <= r0) return;
+      el('line', { x1: l.x1 + (l.x2 - l.x1) / len * r0, y1: l.y1 + (l.y2 - l.y1) / len * r0, x2: l.x2, y2: l.y2, stroke: COLORS.ink, 'stroke-opacity': 0.45, 'stroke-width': 1 }, svg);
     });
     later.forEach(([at, name]) => text(svg, at.x, at.y, name, { 'text-anchor': at.anchor, 'font-size': 10.5, 'font-weight': 600, fill: COLORS.ink, 'paint-order': 'stroke', stroke: COLORS.surface, 'stroke-width': 3 }));
-    // you, on top
-    el('circle', { cx: mx, cy: my, r: 15, opacity: 0.18, class: 'cw-me-halo' }, svg).style.fill = acc;
-    el('circle', { cx: mx, cy: my, r: 7.5, stroke: COLORS.surface, 'stroke-width': 2.5 }, svg).style.fill = acc;
+    // you, on top: your own picture in your colour's ring, or a plain dot
+    disc(mx, my, ME, { fill: acc, avatar: me.avatar }, acc, me.avatar ? 2.5 : 0);
     text(svg, meAt.x, meAt.y, meName, { 'text-anchor': meAt.anchor, 'font-size': 11.5, 'font-weight': 800, fill: COLORS.ink, 'paint-order': 'stroke', stroke: COLORS.surface, 'stroke-width': 3 });
-    hits.push({ cx: mx, cy: my, title: me.label || 'You', rows: me.sub ? [{ value: '', label: me.sub }] : [] });
-    // hover: nearest dot
-    svg.addEventListener('pointermove', ev => {
+    hits.push({ cx: mx, cy: my, title: me.label || 'You', img: me.avatar, rows: me.sub ? [{ value: '', label: me.sub }] : [] });
+    // hover (or tap): the nearest face, plus anyone stacked right on top of it
+    const show = ev => {
       const r = svg.getBoundingClientRect(), sx = (ev.clientX - r.left) * S / r.width, sy = (ev.clientY - r.top) * S / r.height;
-      let best = null, bd = 16 * 16;
+      let best = null, bd = 14 * 14;
       hits.forEach(hh => { const d = (hh.cx - sx) ** 2 + (hh.cy - sy) ** 2; if (d < bd) { bd = d; best = hh; } });
-      if (best) showTip(ev.clientX, ev.clientY, best.title, best.rows); else hideTip();
-    });
-    svg.addEventListener('pointerleave', hideTip);
+      if (!best) { hideTip(); return; }
+      const stacked = hits.filter(hh => hh !== best && Math.hypot(hh.cx - best.cx, hh.cy - best.cy) < DOT);
+      showTip(ev.clientX, ev.clientY, best.title, best.rows.concat(stacked.length ? [{ value: '', label: 'Right here too: ' + stacked.map(hh => hh.title).join(', ') }] : []), best.img);
+    };
+    svg.addEventListener('pointermove', show);
+    svg.addEventListener('pointerdown', show);
+    // a finger lifting off is not "leaving": a tapped name stays up until the next tap elsewhere or a scroll
+    svg.addEventListener('pointerleave', ev => { if (ev.pointerType !== 'touch') hideTip(); });
+    if (!mapTapHide) {
+      mapTapHide = true;
+      document.addEventListener('pointerdown', ev => { if (!(ev.target.closest && ev.target.closest('.cw-stylemap'))) hideTip(); }, true);
+      window.addEventListener('scroll', hideTip, { passive: true, capture: true });
+    }
     return svg;
   }
 
