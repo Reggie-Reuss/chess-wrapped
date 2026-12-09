@@ -358,7 +358,9 @@
       var url = 'https://lichess.org/api/games/user/' + encodeURIComponent(uid) +
         '?since=' + since + '&until=' + until + '&moves=true&clocks=true&opening=true&accuracy=true&tags=false';
       var res = await getWithRetry(url, Object.assign({}, init, { headers: Object.assign({ Accept: 'application/x-ndjson' }, init.headers) }), waitNote(progress));
-      if (res.status === 404) throw userError('lichess would not export games for "' + user + '" (404). The account may be closed or restricted.');
+      // the profile check passed, so a refusal here is lichess holding back the export:
+      // a restricted account, or a pause after many downloads from one connection
+      if (res.status === 404 || res.status === 403) throw userError('lichess found "' + user + '" but would not send their games (' + res.status + '). It does this for some restricted accounts, and for a while after many downloads from one connection. Try again later, or from another network.');
       if (!res.ok) throw userError('lichess said ' + res.status + ' while exporting games.');
       var oldest = null, complete = false;
       try {

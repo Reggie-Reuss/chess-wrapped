@@ -105,7 +105,7 @@ Notes are rendered as HTML because you write them yourself. `snapshots/` and `pe
 - **A few extra requests.** Besides the game archives, the page asks Chess.com for your all-time bests (`/pub/player/{user}/stats`) and Lichess for each time control's best and percentile (`/api/user/{user}/perf/{perf}`).
 - **Lichess is slower for heavy players.** Its export API streams about 20 to 30 games a second for anonymous requests, so a 10,000-game year takes several minutes. The page shows progress and resumes if the stream is cut or rate-limited.
 - **Chess.com sits behind Cloudflare.** Normal browsers are fine. VPNs, some privacy tools and automated browsers can get challenged, and the page then reports that it could not reach chess.com.
-- **Some Lichess accounts cannot be exported** (closed or restricted), and the page says so.
+- **Lichess sometimes refuses an export**: for closed or restricted accounts, and for a while after many downloads from one connection. The page tells you when this happens; for the second case, try again later.
 - **Chess.com records only post-game ratings.** Pre-game ratings are reconstructed (yours exactly, your opponent's to within a point or two), so rating-gap numbers are close but not exact.
 - **Standard chess only.** Chess960 and other variants are counted and left out.
 - **Times use your device's time zone**, so "best day" and "when you play" follow your local calendar.
