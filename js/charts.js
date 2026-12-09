@@ -430,5 +430,98 @@
     return d;
   }
 
-  CW.charts = { COLORS, MONTHS, DAYS, ratingLines, calendarMonths, columns, hbars, wdlBar, classBar, heatGrid, table, hourLabel, hideTip, showTip };
+  /* ---------------- style map: two axes, you and the famous players ---------------- */
+  // me: { x, y, label }; others: [{ id, name, x, y, sub }]; opts: { labels: [ids to name on the map], accent, compact }
+  // x and y are z-scores (0 = typical at your level); the map shows about +-2.6.
+  function styleMap(container, me, others, opts) {
+    opts = opts || {};
+    container.textContent = '';
+    const S = 320, pad = opts.compact ? 26 : 30, R = 2.6;
+    const P = v => pad + (v + R) / (2 * R) * (S - 2 * pad);
+    const IN = R - 0.22; // dots stay inside the frame; anything beyond sits on its edge
+    const clamp = v => Math.max(-IN, Math.min(IN, v));
+    const X = v => P(v), Y = v => S - P(v);
+    const svg = el('svg', { viewBox: '0 0 ' + S + ' ' + S, width: '100%', role: 'img', class: 'cw-stylemap',
+      'aria-label': 'Style map: you are ' + (me.x >= 0 ? 'on the wild side' : 'on the steady side') + ' and ' + (me.y >= 0 ? 'on the fast side' : 'on the deep side') + '.' }, container);
+    svg.style.maxWidth = (opts.max || 420) + 'px';
+    // quadrant tints and names
+    const quads = [['The Romantic', 1, -1], ['The Firestarter', 1, 1], ['The Strategist', -1, -1], ['The Hustler', -1, 1]];
+    el('rect', { x: pad, y: pad, width: S - 2 * pad, height: S - 2 * pad, rx: 10, fill: 'rgba(255,255,255,0.025)', stroke: COLORS.grid }, svg);
+    const qBoxes = [];
+    quads.forEach(([name, qx, qy]) => {
+      const tx = qx > 0 ? S - pad - 8 : pad + 8, ty = qy > 0 ? pad + 16 : S - pad - 9, qw = (name.length - 4) * 6.4;
+      qBoxes.push({ x0: qx > 0 ? tx - qw : tx, x1: qx > 0 ? tx : tx + qw, y0: ty - 9, y1: ty + 2, q: true });
+      text(svg, tx, ty, name.replace(/^The /, '').toUpperCase(), { 'text-anchor': qx > 0 ? 'end' : 'start', 'font-size': 9, 'font-weight': 700, 'letter-spacing': '0.08em', fill: '#5d6470' });
+    });
+    // axes through "typical"
+    el('line', { x1: pad, x2: S - pad, y1: Y(0), y2: Y(0), stroke: COLORS.axis, 'stroke-dasharray': '3 4' }, svg);
+    el('line', { y1: pad, y2: S - pad, x1: X(0), x2: X(0), stroke: COLORS.axis, 'stroke-dasharray': '3 4' }, svg);
+    el('circle', { cx: X(0), cy: Y(0), r: (S - 2 * pad) / (2 * R) * 0.5, fill: 'none', stroke: COLORS.grid, 'stroke-dasharray': '2 3' }, svg);
+    const lx = pad - 12, rx = S - pad + 12;
+    text(svg, lx, Y(0), 'Steady', { 'font-size': 10, 'text-anchor': 'middle', transform: 'rotate(-90 ' + lx + ' ' + Y(0) + ')' });
+    text(svg, rx, Y(0), 'Wild', { 'font-size': 10, 'text-anchor': 'middle', transform: 'rotate(90 ' + rx + ' ' + Y(0) + ')' });
+    text(svg, X(0), pad - 9, 'Fast', { 'font-size': 10, 'text-anchor': 'middle' });
+    text(svg, X(0), S - pad + 18, 'Deep', { 'font-size': 10, 'text-anchor': 'middle' });
+    // famous players
+    const named = new Set(opts.labels || []);
+    const hits = [], boxes = [], later = [];
+    const mx = X(clamp(me.x)), my = Y(clamp(me.y)), acc = opts.accent || COLORS.ink;
+    // soft: the quadrant names may be covered when there is no other room
+    const hit = (b, soft) => boxes.some(o => !(soft && o.q) && b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0);
+    // every dot is an obstacle for the names
+    boxes.push(...qBoxes, { x0: mx - 9, x1: mx + 9, y0: my - 9, y1: my + 9 },
+      { x0: X(0) - 16, x1: X(0) + 16, y0: pad - 20, y1: pad - 4 }, { x0: X(0) - 16, x1: X(0) + 16, y0: S - pad + 6, y1: S - pad + 22 }); // "Fast" and "Deep"
+    (others || []).forEach(o => { const cx = X(clamp(o.x)), cy = Y(clamp(o.y)); boxes.push({ x0: cx - 5, x1: cx + 5, y0: cy - 5, y1: cy + 5 }); });
+    const meName = me.label || 'You', mw = meName.length * 7 + 4;
+    const meAt = [[mx, my - 14, 'middle'], [mx, my + 24, 'middle'], [mx + 13, my + 4, 'start'], [mx - 13, my + 4, 'end']].map(([x, y, anchor]) => {
+      const x0 = anchor === 'middle' ? x - mw / 2 : anchor === 'start' ? x : x - mw;
+      return { x: x, y: y, anchor: anchor, box: { x0: x0, x1: x0 + mw, y0: y - 11, y1: y + 2 } };
+    }).find(c => c.box.y0 > 2 && c.box.y1 < S - 2 && c.box.x0 > 2 && c.box.x1 < S - 2 && !hit(c.box)) || { x: mx, y: my < pad + 30 ? my + 24 : my - 14, anchor: 'middle', box: null };
+    if (meAt.box) boxes.push(meAt.box);
+    // a name goes beside its dot, nudged up or down until it clears the names already placed
+    const place = (cx, cy, name) => {
+      const w = name.length * 5.9, pref = cx > S - pad - w - 14;
+      for (const soft of [false, true]) {
+        for (const dy of [0, 12, -12, 24, -24]) {
+          for (const left of [pref, !pref]) {
+            const x0 = left ? cx - 9 - w : cx + 9;
+            const b = { x0: x0, x1: x0 + w, y0: cy + dy - 8, y1: cy + dy + 4 };
+            if (b.y0 < pad + 2 || b.y1 > S - pad - 2 || b.x0 < 4 || b.x1 > S - 4) continue;
+            if (!hit(b, soft)) { boxes.push(b); return { x: left ? cx - 9 : cx + 9, y: cy + dy + 4, anchor: left ? 'end' : 'start' }; }
+          }
+        }
+      }
+      return null;
+    };
+    // named players are drawn last (on top) and get the first pick of label spots, best match first
+    const order = opts.labels || [];
+    (others || []).slice().sort((a, b) => (order.indexOf(a.id) + 1 || 1e9) - (order.indexOf(b.id) + 1 || 1e9)).reverse().forEach(o => {
+      const cx = X(clamp(o.x)), cy = Y(clamp(o.y)), on = named.has(o.id);
+      el('circle', { cx: cx, cy: cy, r: on ? 5.5 : 4.5, fill: on ? COLORS.ink : '#8a919c', stroke: COLORS.surface, 'stroke-width': 2 }, svg);
+      hits.push({ cx: cx, cy: cy, title: o.name, rows: o.sub ? [{ value: '', label: o.sub }] : [] });
+    });
+    order.forEach(id => {
+      const o = (others || []).find(q => q.id === id);
+      if (!o) return;
+      const at = place(X(clamp(o.x)), Y(clamp(o.y)), o.name);
+      if (at) later.push([at, o.name]);
+    });
+    later.forEach(([at, name]) => text(svg, at.x, at.y, name, { 'text-anchor': at.anchor, 'font-size': 10.5, 'font-weight': 600, fill: COLORS.ink, 'paint-order': 'stroke', stroke: COLORS.surface, 'stroke-width': 3 }));
+    // you, on top
+    el('circle', { cx: mx, cy: my, r: 15, opacity: 0.18, class: 'cw-me-halo' }, svg).style.fill = acc;
+    el('circle', { cx: mx, cy: my, r: 7.5, stroke: COLORS.surface, 'stroke-width': 2.5 }, svg).style.fill = acc;
+    text(svg, meAt.x, meAt.y, meName, { 'text-anchor': meAt.anchor, 'font-size': 11.5, 'font-weight': 800, fill: COLORS.ink, 'paint-order': 'stroke', stroke: COLORS.surface, 'stroke-width': 3 });
+    hits.push({ cx: mx, cy: my, title: me.label || 'You', rows: me.sub ? [{ value: '', label: me.sub }] : [] });
+    // hover: nearest dot
+    svg.addEventListener('pointermove', ev => {
+      const r = svg.getBoundingClientRect(), sx = (ev.clientX - r.left) * S / r.width, sy = (ev.clientY - r.top) * S / r.height;
+      let best = null, bd = 16 * 16;
+      hits.forEach(hh => { const d = (hh.cx - sx) ** 2 + (hh.cy - sy) ** 2; if (d < bd) { bd = d; best = hh; } });
+      if (best) showTip(ev.clientX, ev.clientY, best.title, best.rows); else hideTip();
+    });
+    svg.addEventListener('pointerleave', hideTip);
+    return svg;
+  }
+
+  CW.charts = { COLORS, MONTHS, DAYS, ratingLines, calendarMonths, columns, hbars, wdlBar, classBar, heatGrid, table, hourLabel, hideTip, showTip, styleMap };
 })(typeof window !== 'undefined' ? window : globalThis);

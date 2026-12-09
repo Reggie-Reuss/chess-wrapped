@@ -25,6 +25,7 @@ It is a static site. Everything runs in your browser against the two sites' publ
 - Accuracy, plus blunders, mistakes and average centipawn loss on Lichess games that were analysed
 - Sessions, and what happens after a win or a loss
 - A chess personality with a % match, the number that earned it, and how close you came to every other title; plus coach notes with the board positions they talk about
+- A style map: where you sit on two axes (steady to wild, deep to fast) among Lichess players at your level, and which famous players' online games come closest to yours
 
 **Sound.** The story has its own soundtrack and sound effects: a wooden click for each move, a heavier one for captures, a chime for checkmate. All of it is synthesized in the browser with the Web Audio API (an original loop in A minor, no audio files, nothing to license). It starts with your first tap or key press, as browsers require; the speaker button or **M** turns it off, and that choice is remembered.
 
@@ -44,6 +45,17 @@ The notes are rules over your numbers, and they only appear when the sample is l
 
 - **Matchmaking is accounted for.** A win earns a tougher opponent and a loss an easier one, so raw "win rate after a loss" misleads. Tilt is judged against your Elo-expected score and your actual rating change.
 - **Trades are not "being up material".** An advantage only counts when it survives the opponent's reply.
+
+### The style map, and how it is measured
+
+Two axes, each the average of habits that can be counted from moves and clocks without an engine:
+
+- **Steady to Wild:** checks per move, wins by checkmate, gambits you played (a named gambit where you were down material early), kings castled on opposite sides (half weight); pulling the other way, queens traded by move 25 and draws.
+- **Deep to Fast:** how fast your time controls are, wins on time, games that end with both clocks low; pulling the other way, the share of your clock used by move 10.
+
+Each habit is compared with Lichess players of the same time control and rating band, from a sample of 689,833 rated games (November 2026) in the [Lichess open database](https://database.lichess.org/), which is CC0. `tools/build-style-ref.mjs` builds those tables into `js/style-ref.js` with the same code the site runs. With few games your numbers are pulled toward the average (empirical-Bayes shrinkage), so a short year does not land in a corner. Chess.com ratings are converted to Lichess roughly. The four corners are the Firestarter (wild and fast), the Romantic (wild and deep), the Hustler (steady and fast) and the Strategist (steady and deep), with the Balanced Player in the middle.
+
+**Famous players.** `js/pros.js` holds summed numbers (no games) for a list of grandmasters and streamers, built from their own public online games of the year with `tools/pros.html`. Open that page in a normal browser and press the button: it downloads one request at a time with a pause between them, then saves the file. Each famous player is placed with the same tables against their own rating band, so the map compares style, not strength. "Closer than 72% of players at your level" means 72% of players at your level sit farther from that player on the map than you do, and matches are ranked by that share. The list keeps to verified accounts of adults, leaves out anyone whose inclusion could read as comment on a fair-play dispute, and shows initials rather than photos. A match implies no endorsement or affiliation. Anyone listed who would rather not be can open an issue and will be removed. Until `js/pros.js` is built the map shows you alone.
 
 ## Use it
 
@@ -107,6 +119,7 @@ Notes are rendered as HTML because you write them yourself. `snapshots/` and `pe
 
 - **No engine analysis**, so no brilliant-move counts (see above). Accuracy is shown only where the site already analysed the game.
 - **Personality matches are judgement calls.** Each title is one number from your games (share of bullet, share of wins on time, and so on), scored from an ordinary player (0%) to the textbook case (90%), creeping toward 99% beyond that. The reference points are set by hand in `js/insights.js`, not measured across all players, so treat the percentages as a playful scale rather than a percentile.
+- **The style map is a sketch.** It uses online games only, one month of Lichess as the yardstick, a rough rating bridge for Chess.com players, and habits that stand in for style (a check is not an attack). It describes how you played this year, not how good you are.
 - **A few extra requests.** Besides the game archives, the page asks Chess.com for your all-time bests (`/pub/player/{user}/stats`) and Lichess for each time control's best and percentile (`/api/user/{user}/perf/{perf}`).
 - **Profiles are looked up live, gently.** On Chess.com that is one public profile request (`/pub/player/{name}`) per person, strictly one at a time with a pause between them (about two a second), as Chess.com asks of API users; a "too many requests" answer pauses and slows the queue. The story waits at most six seconds for the first faces; anyone not found by then gets an initials badge. After that, up to 600 opponents (most games first) are looked up in the background for the country card, which takes a few minutes and fills in while you watch. On Lichess it is one bulk request (`/api/users`) per 300 players, also one at a time. Lichess has no profile pictures, only titles, flags and each player's chosen flair icon. Results are kept in your browser (localStorage) for 30 days, so a second visit asks again only about new people. Snapshot pages look people up the same way when they are opened online.
 - **Lichess is slower for heavy players.** Its export API streams about 20 to 30 games a second for anonymous requests, so a 10,000-game year takes several minutes. The page shows progress and resumes if the stream is cut or rate-limited.
@@ -124,6 +137,9 @@ Notes are rendered as HTML because you write them yourself. `snapshots/` and `pe
 | `js/replay.js` | A small SAN replayer (about 40× faster than a full rules engine) for material, castling, promotions, en passant, and checkmate patterns |
 | `js/analyze.js` | Turns games into one report object; no DOM, so it also runs in Node |
 | `js/insights.js` | The chess personality and coach-note rules |
+| `js/style.js` | The style map: per-game habits, comparison with the reference tables, the closest famous players |
+| `js/style-ref.js` | Reference tables from the Lichess open database, generated by `tools/build-style-ref.mjs` |
+| `js/pros.js` | Famous players' summed habits, generated by `tools/pros.html` |
 | `js/charts.js` | Plain SVG charts with tooltips, keyboard focus and table views |
 | `js/board.js` | Boards: still positions with arrows, animated replays, square heatmaps, and GIF frames |
 | `js/gif.js` | A small animated-GIF encoder (palette, LZW, changed-area frames) |
@@ -131,7 +147,7 @@ Notes are rendered as HTML because you write them yourself. `snapshots/` and `pe
 | `js/sound.js` | The synthesized music and sound effects, and the sound on/off switch |
 | `js/pieces.js` | The piece set as data URLs, generated by `tools/build-pieces.mjs` |
 | `js/app.js` | Form, loading, story, full report, share image |
-| `tools/` | `snapshot.mjs`, `report.mjs`, `build-pieces.mjs`, and `check-replay.mjs` (the replayer test) |
+| `tools/` | `snapshot.mjs`, `report.mjs`, `build-pieces.mjs`, `build-style-ref.mjs`, `pros.html`, and `check-replay.mjs` (the replayer test) |
 
 Chart colours were checked for colour-blind separation and contrast against the dark chart panel.
 
@@ -155,6 +171,7 @@ Bundled assets keep their own licences:
 
 - Chess pieces: "Celtic" by Maurizio Monge, MIT ([assets/pieces/celtic/LICENSE.txt](assets/pieces/celtic/LICENSE.txt)).
 - Country flags: Twemoji graphics by Twitter, CC BY 4.0, in the "Twemoji Country Flags" font from country-flag-emoji-polyfill by TalkJS, MIT ([assets/fonts/TwemojiCountryFlags-LICENSE.md](assets/fonts/TwemojiCountryFlags-LICENSE.md)).
+- Style reference tables: derived from the Lichess open database, CC0.
 - Font: Inter by The Inter Project Authors, SIL Open Font License 1.1 ([assets/fonts/Inter-OFL.txt](assets/fonts/Inter-OFL.txt)).
 
 Not affiliated with Chess.com, Lichess or Spotify. Game data comes from their public APIs.

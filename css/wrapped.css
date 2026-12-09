@@ -483,3 +483,31 @@ a.face:hover, a.face:focus-visible { filter: brightness(1.12); z-index: 6; outli
 .country-list li { padding-top: 7px; padding-bottom: 7px; }
 .country-list .rl-val small { font-size: 11px; color: var(--ink-2); font-weight: 600; }
 .country-note { text-align: center; margin-top: 2px; }
+
+/* style map */
+.map-slot { align-self: center; width: min(100%, 42vh); }
+.map-slot svg, .map-box svg { display: block; margin: 0 auto; overflow: visible; }
+.cw-me-halo { animation: halo 2.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes halo { 50% { transform: scale(1.45); opacity: 0.05; } }
+.closest { display: flex; align-items: center; gap: 12px; padding: 11px 13px; border-radius: 14px; background: rgba(255, 255, 255, 0.045); border: 1px solid var(--line); }
+.closest .face { box-shadow: 0 0 0 2px rgba(10, 11, 14, 0.9), 0 0 0 4px var(--acc); }
+.cl-t { display: grid; gap: 1px; min-width: 0; }
+.cl-l { font-size: 9.5px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--acc); }
+.cl-n { font-weight: 750; font-size: 16px; }
+.cl-s { font-size: 12px; color: var(--ink-2); line-height: 1.35; }
+.map-line { text-align: center; margin-top: 8px; }
+.map-line b { color: var(--ink); }
+.map-report { display: grid; grid-template-columns: minmax(260px, 460px) minmax(0, 1fr); gap: 24px; align-items: start; }
+@media (max-width: 860px) { .map-report { grid-template-columns: 1fr; } }
+.map-side h4 { margin: 16px 0 6px; font-size: 14px; }
+.map-sum { margin: 0; color: #d3d7de; }
+.map-sum b { color: #fff; }
+table.parts { width: 100%; border-collapse: collapse; font-size: 13px; }
+table.parts th { text-align: left; font-weight: 600; color: var(--ink-2); font-size: 11.5px; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+table.parts td { padding: 5px 6px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+table.parts td.pctl { min-width: 120px; white-space: nowrap; }
+.pt-track { display: inline-block; vertical-align: middle; width: calc(100% - 34px); margin-right: 8px; height: 6px; border-radius: 99px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+.pt-track i { display: block; height: 100%; border-radius: 99px; background: var(--brand); }
+.near-list { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 13.5px; }
+.near-list span { color: var(--ink-2); }
+@media (prefers-reduced-motion: reduce) { .cw-me-halo { animation: none; } }

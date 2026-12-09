@@ -440,6 +440,35 @@
       titled: titled.filter(t => t.title !== 'BOT'), checked: checked, total: (R.oppAll || []).length, done: !!state.peopleDone };
   }
 
+  /* ---------------- the style map ---------------- */
+  // famous players' profiles (js/pros.js, built with tools/pros.html), placed with the same tables as you
+  function placedPros(R) {
+    const P = window.CW_PROS;
+    if (!P || !P.list || !CW.style || !window.CW_STYLE_REF) return [];
+    return P.list.map(p => {
+      if (R && p.site === R.site && p.user.toLowerCase() === String(R.user).toLowerCase()) return null; // you are not your own match
+      const pl = CW.style.place(CW.style.unpack(p.acc));
+      return pl ? { id: p.id, name: p.name, site: p.site, user: p.user, x: pl.x, y: pl.y, games: pl.games, region: CW.style.region(pl).name,
+        sub: CW.style.region(pl).name.replace(/^The /, '') + ' · ' + fmt(pl.games) + ' games in ' + (P.period || 'the sample') } : null;
+    }).filter(Boolean);
+  }
+  const pctl = v => Math.max(1, Math.min(99, Math.round(v)));
+  function axisWords(ax, hi, lo) {
+    const p = Math.round(ax.pct);
+    return p >= 50 ? [hi + ' than ', B(Math.min(99, p) + '%')] : [lo + ' than ', B(Math.min(99, 100 - p) + '%')];
+  }
+  function styleLine(SM) {
+    return [].concat(axisWords(SM.wild, 'Wilder', 'Steadier'), [' and '], axisWords(SM.speed, 'faster', 'more deliberate'),
+      [' of lichess players rated around ' + SM.bandLabel + '.']);
+  }
+  function methodNote(R) {
+    const ref = window.CW_STYLE_REF, m = ref && ref.meta;
+    return 'Compared with lichess players of the same time control and rating band' + (m ? ' (a sample of ' + fmt(m.games) + ' rated games from ' + m.month + ', lichess open database)' : '') +
+      (R.site === 'chesscom' ? '; your Chess.com ratings are converted to lichess roughly (ChessGoals table)' : '') +
+      '. Each axis averages several habits, shrunk toward the average when there are few games, so it reads "where you sit among players at your level", not how good you are.' +
+      (placedPros(R).length ? ' Famous players are placed the same way from their own public online games, each against their own level. Matches are about style only and imply no endorsement or affiliation.' : '');
+  }
+
   /* ---------------- small illustrations ---------------- */
   const SVGNS = 'http://www.w3.org/2000/svg';
   function svgEl(tag, attrs, parent) {
@@ -995,6 +1024,25 @@
       return c;
     }, 8000);
 
+    // 23b. style map and closest famous player
+    if (R.style && CW.charts.styleMap) add(() => {
+      const SM = R.style, reg = CW.style.region(SM);
+      const c = card('m-blue', 'N');
+      const pros = placedPros(R), near = CW.style.closest(SM, pros);
+      const slot = h('div', 'map-slot');
+      append(c, h('div', 'kicker', 'Your style map'), h('h2', 'headline', reg.name + '.'), h('p', 'sub', reg.line), h('div', 'spacer'), slot);
+      if (near.length) {
+        const top = near[0];
+        const chip = append(h('div', 'closest'), face(top.name, 46, { link: false, badge: false, label: false }),
+          append(h('div', 'cl-t'), h('div', 'cl-l', 'Best style match'), h('div', 'cl-n', top.name),
+            h('div', 'cl-s', 'Closer than ' + Math.round(top.closer * 100) + '% of players at your level' + (near[1] ? '. Then ' + near.slice(1, 3).map(p => p.name + ' at ' + Math.round(p.closer * 100) + '%').join(' and ') + '.' : '.'))));
+        append(c, h('div', 'spacer'), chip);
+      }
+      append(c, rich('art-note map-line', styleLine(SM)));
+      onEnter(c, () => C.styleMap(slot, { x: SM.x, y: SM.y, label: 'You', sub: reg.name }, pros, { labels: near.slice(0, 3).map(p => p.id), accent: 'var(--acc)', max: 360 }));
+      return c;
+    }, 12000);
+
     // 24. coach notes
     if (R.insights.length && !(window.CW_NOTES && window.CW_NOTES.replaceCoach)) add(() => {
       const c = card('m-ink', 'K');
@@ -1293,6 +1341,43 @@
         'Each title is one number from your games, scored from an ordinary player (0%) to the textbook case (90%); beyond that it creeps toward 99%. Those reference points are our judgement calls, not site-wide statistics. A title needs a 40% match to be yours; titles without enough games to judge are left out.');
       pc.appendChild(matchBars(P.all, P.key, { why: 'all', cls: 'cols', now: true }));
       grid.appendChild(pc);
+    }
+    if (R.style && CW.charts.styleMap) {
+      const SM = R.style, reg = CW.style.region(SM), pros = placedPros(R), near = CW.style.closest(SM, pros);
+      const sc = rcard('', 'Your style map: ' + reg.name, methodNote(R));
+      const wrap = h('div', 'map-report');
+      const mapBox = h('div', 'map-box');
+      const side = h('div', 'map-side');
+      append(side, rich('map-sum', styleLine(SM)));
+      [['wild', 'Steady ↔ Wild'], ['speed', 'Deep ↔ Fast']].forEach(([k, title]) => {
+        const ax = SM[k];
+        const t = h('table', 'parts');
+        const head = h('tr');
+        ['', 'You', 'Typical', 'Percentile'].forEach(x => head.appendChild(h('th', null, x)));
+        t.appendChild(append(h('thead'), head));
+        const tb = h('tbody');
+        ax.parts.forEach(pt => {
+          const row = h('tr');
+          const lab = h('td', null, pt.label + (pt.weight < 0 ? ' (counts the other way)' : pt.weight !== 1 ? ' (half weight)' : ''));
+          const bar = h('td', 'pctl');
+          const track = append(h('span', 'pt-track'), h('i'));
+          track.firstChild.style.width = Math.round(pt.pct) + '%';
+          append(bar, track, h('span', null, pctl(pt.pct)));
+          append(row, lab, h('td', null, CW.style.show(pt.fmt, pt.mean)), h('td', null, CW.style.show(pt.fmt, pt.mu)), bar);
+          tb.appendChild(row);
+        });
+        t.appendChild(tb);
+        append(side, h('h4', null, title + ': ' + ordinal(pctl(ax.pct)) + ' percentile'), t);
+      });
+      if (near.length) {
+        const ol = h('ol', 'near-list');
+        near.slice(0, 5).forEach(p => ol.appendChild(append(h('li'), h('b', null, p.name), h('span', null, ' closer than ' + Math.round(p.closer * 100) + '% of players at your level · ' + p.region.replace(/^The /, '')))));
+        append(side, h('h4', null, 'Best style matches'), ol);
+      }
+      append(wrap, mapBox, side);
+      sc.appendChild(wrap);
+      state.reportDraw.push(() => C.styleMap(mapBox, { x: SM.x, y: SM.y, label: 'You', sub: reg.name }, pros, { labels: near.slice(0, 5).map(p => p.id), accent: '#34d399', max: 460 }));
+      grid.appendChild(sc);
     }
     const tcCard = rcard('half', 'What you played', 'Share of games by time control.');
     chartSlot(tcCard, slot => C.classBar(slot, R.classes));

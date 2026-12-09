@@ -85,6 +85,15 @@
         if (mi && mi.whiteMated === (g.result === 'win' ? !white : white)) d.mate = mi;
       }
       d.lostQueenEarly = r.queenGone[me] != null && r.queenGone[me] < 30 && !d.queenTrade;
+      // material given up in the first 8 moves and left down for 3 plies (for telling who played a
+      // gambit; a capture that is simply taken back does not count)
+      let low = 0;
+      for (let i = 0; i < Math.min(16, r.diff.length); i++) {
+        let hi = -Infinity;
+        for (let j = i; j < Math.min(r.diff.length, i + 3); j++) hi = Math.max(hi, white ? r.diff[j] : -r.diff[j]);
+        low = Math.min(low, hi);
+      }
+      d.earlyDown = -low;
       void them;
     }
     if (g.result === 'win' && g.how === 'checkmate' && g.moves.length) {
@@ -582,6 +591,11 @@
     };
 
     progress({ stage: 'analyse', done: games.length, total: games.length, text: 'Writing your year' });
+    // ---- style map (js/style.js): your features against lichess players at your level
+    if (CW.style) {
+      R.styleAcc = CW.style.fromGames(games, R.site);
+      R.style = CW.style.place(R.styleAcc);
+    }
     R.persona = CW.persona ? CW.persona(R) : null;
     R.insights = CW.insights ? CW.insights(R) : [];
     return R;
@@ -630,6 +644,7 @@
   function median(xs) { const s = xs.slice().sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
 
   CW.analyze = analyze;
+  CW.deriveGame = derive; // shared with the style tables builder (tools/build-style-ref.mjs)
   CW.CLASS_ORDER = CLASS_ORDER;
   CW.CLASS_LABEL = CLASS_LABEL;
   CW.dayKey = dayKey;

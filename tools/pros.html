@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chess Wrapped: build the famous players' style profiles</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0b0c0f; color: #e8eaee; font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 980px; margin: 0 auto; padding: 32px 22px 60px; }
+  h1 { font-size: 26px; margin: 0 0 8px; letter-spacing: -0.02em; }
+  p { color: #c7ccd4; max-width: 72ch; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; margin: 18px 0; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #262a32; vertical-align: top; }
+  th { color: #a8afbb; font-weight: 600; font-size: 12px; }
+  td.st { color: #a8afbb; } td.st.ok { color: #34d399; } td.st.bad { color: #fb7185; } td.st.run { color: #fbbf24; }
+  button { font: inherit; font-weight: 700; border: 0; border-radius: 10px; padding: 10px 16px; cursor: pointer; background: #34d399; color: #0b0c0f; }
+  button[disabled] { opacity: 0.4; cursor: default; }
+  button.ghost { background: #1a1d23; color: #e8eaee; border: 1px solid #2e333c; }
+  pre { background: #121419; border: 1px solid #262a32; border-radius: 10px; padding: 12px; max-height: 260px; overflow: auto; font-size: 12px; color: #a8afbb; }
+  code { background: #1a1d23; padding: 1px 5px; border-radius: 5px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Famous players' style profiles</h1>
+  <p>
+    This page builds <code>js/pros.js</code>, the famous players shown on the style map. For each player below it downloads their
+    public online games of <span id="yr"></span> from Chess.com or Lichess, <b>one request at a time with a pause between requests</b>
+    (both sites ask API users for that), runs the same engine-free code the site runs on your own games, and keeps only the summed
+    numbers. No games, pictures or anything else are saved. Run it in a normal browser; expect roughly 15 to 30 minutes.
+  </p>
+  <p>
+    The list follows the research notes: verified accounts only, adults only, and nobody whose inclusion could read as mockery or
+    comment on a fair-play dispute. To leave someone out, untick them. Anyone listed can ask to be removed (see the README).
+  </p>
+  <p><button id="go">Build profiles</button> <button id="save" class="ghost" disabled>Save pros.js</button> <span id="sum"></span></p>
+  <table>
+    <thead><tr><th></th><th>Player</th><th>Account</th><th>Games</th><th>Status</th></tr></thead>
+    <tbody id="list"></tbody>
+  </table>
+  <pre id="log"></pre>
+</main>
+<script src="../js/replay.js"></script>
+<script src="../js/sources.js"></script>
+<script src="../js/analyze.js"></script>
+<script src="../js/style.js"></script>
+<script>
+(function () {
+  'use strict';
+  const YEAR = new Date().getFullYear();
+  const MAX_GAMES = 3000;          // the most recent games per player
+  const GAP_MS = 1200;             // pause between requests to either site
+  // site: the account the profile is built from. Handles verified in the research notes (Dec 2026).
+  const ROSTER = [
+    { id: 'carlsen', name: 'Magnus Carlsen', site: 'chesscom', user: 'MagnusCarlsen' },
+    { id: 'nakamura', name: 'Hikaru Nakamura', site: 'chesscom', user: 'Hikaru' },
+    { id: 'firouzja', name: 'Alireza Firouzja', site: 'chesscom', user: 'Firouzja2003' },
+    { id: 'caruana', name: 'Fabiano Caruana', site: 'chesscom', user: 'FabianoCaruana' },
+    { id: 'so', name: 'Wesley So', site: 'chesscom', user: 'GMWSO' },
+    { id: 'giri', name: 'Anish Giri', site: 'chesscom', user: 'AnishGiri' },
+    { id: 'erigaisi', name: 'Arjun Erigaisi', site: 'chesscom', user: 'GHANDEEVAM2003' },
+    { id: 'pragg', name: 'Praggnanandhaa R', site: 'chesscom', user: 'rpragchess' },
+    { id: 'mvl', name: 'Maxime Vachier-Lagrave', site: 'chesscom', user: 'LyonBeast' },
+    { id: 'duda', name: 'Jan-Krzysztof Duda', site: 'chesscom', user: 'Polish_fighter3000' },
+    { id: 'rapport', name: 'Richard Rapport', site: 'chesscom', user: 'Lordillidan' },
+    { id: 'abdusattorov', name: 'Nodirbek Abdusattorov', site: 'chesscom', user: 'ChessWarrior7197' },
+    { id: 'gukesh', name: 'Gukesh D', site: 'chesscom', user: 'GukeshDommaraju' },
+    { id: 'tang', name: 'Andrew Tang', site: 'chesscom', user: 'penguingm1' },
+    { id: 'nihal', name: 'Nihal Sarin', site: 'chesscom', user: 'nihalsarin' },
+    { id: 'bortnyk', name: 'Oleksandr Bortnyk', site: 'chesscom', user: 'Oleksandr_Bortnyk' },
+    { id: 'martinez', name: 'Jose Martinez', site: 'chesscom', user: 'Jospem' },
+    { id: 'rozman', name: 'Levy Rozman (GothamChess)', site: 'chesscom', user: 'GothamChess' },
+    { id: 'rosen', name: 'Eric Rosen', site: 'chesscom', user: 'IMRosen' },
+    { id: 'zhigalko', name: 'Sergei Zhigalko', site: 'lichess', user: 'Zhigalko_Sergei' },
+    { id: 'bartholomew', name: 'John Bartholomew', site: 'lichess', user: 'Fins' },
+    { id: 'agadmator', name: 'agadmator', site: 'lichess', user: 'agadmator' },
+    { id: 'chessnetwork', name: 'ChessNetwork', site: 'lichess', user: 'Chess-Network' },
+    { id: 'sielecki', name: 'Christof Sielecki', site: 'lichess', user: 'ChessExplained' },
+    { id: 'minhle', name: 'Tuan Minh Le', site: 'lichess', user: 'mutdpro' }
+  ];
+  const MIN_GAMES = 100;
+
+  const $ = id => document.getElementById(id);
+  $('yr').textContent = YEAR;
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const log = s => { const l = $('log'); l.textContent += s + '\n'; l.scrollTop = l.scrollHeight; };
+  const rows = {};
+  ROSTER.forEach(p => {
+    const tr = document.createElement('tr');
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = true;
+    const cells = [cb, p.name, (p.site === 'chesscom' ? 'chess.com/' : 'lichess/') + p.user, '', 'waiting'];
+    cells.forEach((c, i) => { const td = document.createElement('td'); if (c instanceof Node) td.appendChild(c); else td.textContent = c; if (i === 4) td.className = 'st'; tr.appendChild(td); });
+    $('list').appendChild(tr);
+    rows[p.id] = { cb: cb, games: tr.children[3], st: tr.children[4] };
+  });
+  const status = (p, text, cls) => { rows[p.id].st.textContent = text; rows[p.id].st.className = 'st' + (cls ? ' ' + cls : ''); };
+
+  // one polite GET: waits a minute on 429 (both sites ask for that), once
+  async function get(url, accept) {
+    for (let i = 0; i < 3; i++) {
+      const res = await fetch(url, { headers: accept ? { Accept: accept } : {} });
+      if (res.status === 429) { log('  429: waiting a minute'); await sleep(61000); continue; }
+      return res;
+    }
+    throw new Error('still rate-limited');
+  }
+
+  async function chesscomGames(p) {
+    const me = p.user.toLowerCase();
+    const res = await get('https://api.chess.com/pub/player/' + me + '/games/archives');
+    if (!res.ok) throw new Error('archives: HTTP ' + res.status);
+    const months = ((await res.json()).archives || []).filter(u => u.indexOf('/' + YEAR + '/') > 0).reverse(); // newest first
+    const out = [];
+    for (const url of months) {
+      await sleep(GAP_MS);
+      const r = await get(url);
+      if (!r.ok) { log('  ' + url + ': HTTP ' + r.status); continue; }
+      const games = ((await r.json()).games || []).slice().reverse();
+      for (const g of games) {
+        const n = CW.sources.chesscom.normalise(g, me);
+        if (n && !n.skip) out.push(n);
+        if (out.length >= MAX_GAMES) return out;
+      }
+      status(p, 'downloading (' + out.length + ' games)', 'run');
+    }
+    return out;
+  }
+
+  async function lichessGames(p) {
+    const uid = p.user.toLowerCase();
+    const since = new Date(YEAR, 0, 1).getTime();
+    const url = 'https://lichess.org/api/games/user/' + encodeURIComponent(p.user) + '?since=' + since + '&max=' + MAX_GAMES +
+      '&rated=true&perfType=ultraBullet,bullet,blitz,rapid,classical&moves=true&clocks=true&opening=true';
+    const res = await get(url, 'application/x-ndjson');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const reader = res.body.getReader(), dec = new TextDecoder();
+    let buf = '', out = [];
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (!line) continue;
+        const n = CW.sources.lichess.normalise(JSON.parse(line), uid);
+        if (n && !n.skip) out.push(n);
+      }
+      status(p, 'downloading (' + out.length + ' games)', 'run');
+    }
+    return out;
+  }
+
+  const built = [];
+  $('go').addEventListener('click', async () => {
+    $('go').disabled = true;
+    const t0 = Date.now();
+    for (const p of ROSTER) {
+      if (!rows[p.id].cb.checked) { status(p, 'skipped'); continue; }
+      status(p, 'downloading', 'run');
+      log(p.name + ' (' + p.site + '/' + p.user + ')');
+      try {
+        const games = p.site === 'chesscom' ? await chesscomGames(p) : await lichessGames(p);
+        games.forEach(g => { g.d = CW.deriveGame(g); });
+        const acc = CW.style.fromGames(games, p.site);
+        const counted = Object.keys(acc.tc).reduce((s, t) => s + acc.tc[t].games, 0);
+        rows[p.id].games.textContent = counted;
+        if (counted < MIN_GAMES) { status(p, 'too few games (' + counted + '), left out', 'bad'); log('  only ' + counted + ' games'); }
+        else { built.push({ id: p.id, name: p.name, site: p.site, user: p.user, games: counted, acc: CW.style.pack(acc) }); status(p, 'done', 'ok'); log('  ' + counted + ' games'); }
+      } catch (e) {
+        status(p, 'failed: ' + e.message, 'bad');
+        log('  failed: ' + e.message);
+      }
+      await sleep(GAP_MS);
+    }
+    $('sum').textContent = built.length + ' profiles in ' + Math.round((Date.now() - t0) / 60000) + ' min';
+    $('save').disabled = !built.length;
+  });
+
+  $('save').addEventListener('click', () => {
+    const body = '// Famous players\' style profiles for Chess Wrapped\'s style map. Generated by tools/pros.html on ' + new Date().toISOString().slice(0, 10) + '\n' +
+      '// from each player\'s public online games of ' + YEAR + ' (up to ' + MAX_GAMES + ' most recent each). Only summed numbers are kept:\n' +
+      '// no games, pictures or other personal data. Do not hand-edit; rebuild with tools/pros.html.\n' +
+      '(typeof window !== \'undefined\' ? window : globalThis).CW_PROS = ' + JSON.stringify({ built: new Date().toISOString().slice(0, 10), period: String(YEAR), list: built }) + ';\n';
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([body], { type: 'text/javascript' }));
+    a.download = 'pros.js';
+    document.body.appendChild(a); a.click(); a.remove();
+  });
+})();
+</script>
+</body>
+</html>
