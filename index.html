@@ -41,6 +41,7 @@
       <ul class="features" aria-label="What you get">
         <li>Rating over the year</li><li>Best and worst days</li><li>Rivals and nemeses</li><li>Openings on the board</li>
         <li>Game replays and GIFs</li><li>Checkmate gallery</li><li>Tilt and time-of-day</li><li>Coach notes</li>
+        <li>Your rivals, face to face</li><li>Its own soundtrack</li>
       </ul>
       <p class="fine">Runs entirely in your browser. Games come straight from the public Chess.com and Lichess APIs; nothing is stored or sent anywhere else. Times use your device's time zone.</p>
      </div>
@@ -86,6 +87,10 @@
         <div class="story-top">
           <span id="story-who" class="story-who"></span>
           <span class="story-ctrls">
+            <button id="story-sound" class="icon-btn" type="button" aria-label="Sound" aria-pressed="true" title="Sound on or off (M)">
+              <svg class="i-on" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              <svg class="i-off" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/><path d="M17 9l5 6M22 9l-5 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
             <button id="story-pause" class="icon-btn" type="button" aria-label="Pause">&#10074;&#10074;</button>
             <button id="story-close" class="icon-btn" type="button" aria-label="Skip to the full report">&#10005;</button>
           </span>
@@ -94,7 +99,7 @@
         <button id="story-prev" class="story-nav prev" type="button" aria-label="Previous card"></button>
         <button id="story-next" class="story-nav next" type="button" aria-label="Next card"></button>
       </div>
-      <p class="story-hint">Tap or use the arrow keys. Hold to pause. Esc for the full report.</p>
+      <p class="story-hint">Tap or use the arrow keys. Hold to pause. M for sound. Esc for the full report.</p>
     </div>
   </section>
 
@@ -112,6 +117,8 @@
 <script src="js/charts.js"></script>
 <script src="js/board.js"></script>
 <script src="js/gif.js"></script>
+<script src="js/people.js"></script>
+<script src="js/sound.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

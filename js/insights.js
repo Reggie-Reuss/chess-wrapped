@@ -55,11 +55,29 @@
   function share(R, keys) { return R.classes.filter(c => keys.indexOf(c.key) >= 0).reduce((s, c) => s + c.share, 0); }
   function part(R, key) { return R.dayParts.find(p => p.key === key); }
 
+  // the number behind each personality, shown on its card
+  const n = x => Math.round(x).toLocaleString();
+  const WHY = {
+    speed: R => pct(share(R, ['bullet', 'ultrabullet'])) + ' of your games were bullet',
+    owl: R => pct(part(R, 'night').share) + ' of your games started after 10pm',
+    bird: R => pct(part(R, 'morning').share) + ' of your games started before noon',
+    weekend: R => pct(R.weekend.share) + ' of your games were on weekends',
+    marathon: R => 'Your longest sitting was ' + n(R.sessions.longest.games) + ' games',
+    flagger: R => n(R.how.win.timeout || 0) + ' of your ' + n(R.totals.w) + ' wins came on time',
+    executioner: R => n(R.how.win.checkmate || 0) + ' of your ' + n(R.totals.w) + ' wins were checkmates',
+    comeback: R => n(R.material.comebacks) + ' wins from a rook down or worse',
+    loyal: R => 'The ' + R.openings.white[0].name + ' in ' + pct(R.openings.white[0].games / R.color.white.games) + ' of your White games',
+    slayer: R => pct(R.vsStrength.find(x => x.key === 'much-higher').winRate) + ' won against players rated far above you',
+    devotee: R => n(R.totals.daysPlayed) + ' days at the board',
+    steady: R => pct(R.sessions.afterLoss.winRate) + ' won right after a loss, ' + pct(R.sessions.afterWin.winRate) + ' after a win'
+  };
+
   CW.persona = function (R) {
     const ranked = PERSONAS.map(p => ({ key: p.key, title: p.title, line: p.line, s: p.score(R) || 0 }))
       .filter(p => p.s >= 1).sort((a, b) => b.s - a.s);
     const main = ranked[0] || { key: 'allround', title: 'The All-Rounder', line: 'No single habit defines you. You just play.', s: 1 };
-    return { key: main.key, title: main.title, line: main.line, traits: ranked.slice(1, 4).map(p => p.title) };
+    const why = p => { try { return WHY[p.key] ? WHY[p.key](R) : null; } catch (e) { return null; } };
+    return { key: main.key, title: main.title, line: main.line, why: why(main), traits: ranked.slice(1, 4).map(p => p.title), traitWhy: ranked.slice(1, 4).map(why) };
   };
 
   /* ---------------- coach notes ---------------- */

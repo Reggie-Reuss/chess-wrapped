@@ -315,9 +315,11 @@
     });
     const oppList = Object.values(opps).map(o => {
       const best = Object.entries(o.days).sort((a, b) => b[1] - a[1])[0];
-      return { name: o.name, key: o.key, isBot: o.isBot, games: o.games, w: o.w, d: o.d, l: o.l, lastRating: o.lastRating, bestDay: best[0], bestDayGames: best[1] };
+      return { name: o.name, key: o.key, isBot: o.isBot, games: o.games, w: o.w, d: o.d, l: o.l, last: o.last, lastRating: o.lastRating, bestDay: best[0], bestDayGames: best[1] };
     });
     R.opponents = oppList.slice().sort((a, b) => b.games - a.games || b.w - a.w).slice(0, 10);
+    // a wall of faces: the people you met most, then the most recent
+    R.faces = oppList.filter(o => !o.isBot).sort((a, b) => b.games - a.games || b.last - a.last).slice(0, 24).map(o => ({ name: o.name, games: o.games }));
     const humans = oppList.filter(o => !o.isBot && o.games >= 3);
     R.nemesis = humans.filter(o => o.l > o.w).sort((a, b) => (b.l - b.w) - (a.l - a.w) || b.games - a.games)[0] || null;
     R.victim = humans.filter(o => o.w > o.l).sort((a, b) => (b.w - b.l) - (a.w - a.l) || b.games - a.games)[0] || null;
@@ -542,10 +544,16 @@
       return Object.assign(o, { start: s.first, end: s.last, minutes: (s.last - s.first) / 60000, delta: sum(s.games, g => g.d.ratingDelta || 0) });
     };
     const sessAll = sessions.map(sessSummary);
+    const longestIdx = sessAll.reduce((bi, s, i) => (bi < 0 || s.games > sessAll[bi].games ? i : bi), -1);
+    const longest = longestIdx >= 0 ? Object.assign({}, sessAll[longestIdx], {
+      // game by game: the result, and the running rating change after it
+      seq: sessions[longestIdx].games.map(g => g.result[0]).join(''),
+      path: sessions[longestIdx].games.reduce((acc, g) => { acc.push((acc.length ? acc[acc.length - 1] : 0) + (g.d.ratingDelta || 0)); return acc; }, [])
+    }) : null;
     R.sessions = {
       count: sessions.length,
       avgGames: sessions.length ? live.length / sessions.length : 0,
-      longest: sessAll.slice().sort((a, b) => b.games - a.games)[0] || null,
+      longest: longest,
       best: sessAll.filter(s => s.games >= 3).sort((a, b) => b.delta - a.delta)[0] || null,
       worst: sessAll.filter(s => s.games >= 3).sort((a, b) => a.delta - b.delta)[0] || null,
       byPosition: buckets.map(finish),
@@ -570,13 +578,13 @@
     let best = { win: null, loss: null }, run = null;
     const close = () => {
       if (!run) return;
-      if (!best[run.kind] || run.n > best[run.kind].n) best[run.kind] = { n: run.n, from: run.from, to: run.to };
+      if (!best[run.kind] || run.n > best[run.kind].n) best[run.kind] = { n: run.n, from: run.from, to: run.to, opps: run.opps };
     };
     games.forEach(g => {
       const kind = g.result === 'win' ? 'win' : g.result === 'loss' ? 'loss' : null;
-      if (run && run.kind === kind) { run.n++; run.to = g.end; return; }
+      if (run && run.kind === kind) { run.n++; run.to = g.end; run.opps.push(g.opp); return; }
       close();
-      run = kind ? { kind: kind, n: 1, from: g.end, to: g.end } : null;
+      run = kind ? { kind: kind, n: 1, from: g.end, to: g.end, opps: [g.opp] } : null;
     });
     close();
     return best;

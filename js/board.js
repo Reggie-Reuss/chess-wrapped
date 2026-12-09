@@ -179,7 +179,8 @@
 
   /* ---------------- the game player ---------------- */
   // game: { moves (SAN list), color, ... }. opts: { autoplay, speed (ms per move or 'auto'),
-  //   totalMs (for 'auto'), from (first ply to show), controls, gif: meta for the GIF button, onEnd }
+  //   totalMs (for 'auto'), from (first ply to show), controls, gif: meta for the GIF button, onEnd,
+  //   sound: false to keep it silent (the landing board) }
   function player(container, game, opts) {
     ensureDefs();
     opts = opts || {};
@@ -228,8 +229,10 @@
     }
     function show(p, animate) {
       p = Math.max(0, Math.min(n, p));
-      if (animate && p === ply + 1) b.move(r.moves[p - 1], r.snaps[p], Math.min(220, per * 0.6));
-      else b.set(r.snaps[p]);
+      if (animate && p === ply + 1) {
+        b.move(r.moves[p - 1], r.snaps[p], Math.min(220, per * 0.6));
+        if (opts.sound !== false && CW.sound) CW.sound.move(r.moves[p - 1]);
+      } else b.set(r.snaps[p]);
       ply = p;
       b.highlight(marks(p));
       label.textContent = plyLabel(sans, p);

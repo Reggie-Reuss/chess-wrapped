@@ -116,7 +116,7 @@
     const { svg, width } = frame(container, H, 'Rating over the year by time control');
     const pad = { l: 40, r: series.length <= 4 ? 64 : 16, t: 16, b: 24 };
     const year = opts.year;
-    const x0 = new Date(year, 0, 1).getTime();
+    const x0 = opts.from || new Date(year, 0, 1).getTime();
     const x1 = Math.max(new Date(Math.min(Date.now(), new Date(year + 1, 0, 1).getTime())).getTime(), ...series.map(s => s.points[s.points.length - 1].t));
     let lo = Infinity, hi = -Infinity;
     series.forEach(s => s.points.forEach(p => { if (p.r < lo) lo = p.r; if (p.r > hi) hi = p.r; }));
@@ -131,7 +131,8 @@
       text(svg, pad.l - 6, Y(v) + 4, fmt(v), { 'text-anchor': 'end', 'font-variant-numeric': 'tabular-nums' });
     }
     const lastMonth = new Date(x1).getMonth();
-    for (let m = 0; m <= lastMonth; m += (width < 420 ? 3 : 1)) {
+    const firstMonth = opts.from ? new Date(opts.from).getMonth() + (new Date(opts.from).getDate() > 1 ? 1 : 0) : 0;
+    for (let m = firstMonth; m <= lastMonth; m += (width < 420 && !opts.from ? 3 : 1)) {
       const t = new Date(year, m, 1).getTime();
       text(svg, X(t), H - 6, MONTHS[m], { 'text-anchor': 'start' });
     }
