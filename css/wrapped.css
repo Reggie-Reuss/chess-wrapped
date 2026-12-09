@@ -474,3 +474,12 @@ a.face:hover, a.face:focus-visible { filter: brightness(1.12); z-index: 6; outli
 .share-preview canvas { width: 240px; height: auto; border-radius: 14px; border: 1px solid var(--line); }
 .r-foot { color: var(--ink-3); font-size: 12px; margin-top: 26px; line-height: 1.6; }
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #ffffff; color: #0b0b0b; padding: 10px 16px; border-radius: 99px; font-weight: 700; z-index: 200; }
+
+/* country flags: Twemoji art in a small font, used only for flag characters (Windows has no flag emoji) */
+@font-face { font-family: 'Twemoji Country Flags'; src: url('../assets/fonts/TwemojiCountryFlags.woff2') format('woff2'); font-display: swap;
+  unicode-range: U+1F1E6-1F1FF, U+1F3F4, U+E0062-E0063, U+E0065, U+E0067, U+E006C, U+E006E, U+E0073-E0074, U+E0077, U+E007F; }
+.flag { font-family: 'Twemoji Country Flags', 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', sans-serif; font-size: 25px; line-height: 1; width: 32px; text-align: center; }
+.flag.none { font-family: inherit; font-size: 10px; font-weight: 800; letter-spacing: 0.04em; color: var(--ink-2); border: 1px solid var(--line); border-radius: 6px; padding: 5px 0; }
+.country-list li { padding-top: 7px; padding-bottom: 7px; }
+.country-list .rl-val small { font-size: 11px; color: var(--ink-2); font-weight: 600; }
+.country-note { text-align: center; margin-top: 2px; }

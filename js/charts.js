@@ -221,7 +221,14 @@
     const cells = [];
     for (let m = 0; m < 12; m++) {
       const ox = (m % cols) * (mW + monthGap), oy = Math.floor(m / cols) * (mH + 12);
-      text(svg, ox, oy + 11, MONTHS[m], { 'font-size': 11 });
+      // optional: the month's game count on its label, the busiest month picked out
+      const future = opts.through != null && m > opts.through;
+      if (opts.totals) {
+        const hot = m === opts.highlight;
+        const lab = text(svg, ox, oy + 11, MONTHS[m], hot ? { 'font-size': 11, 'font-weight': 700, fill: COLORS.ink } : { 'font-size': 11 });
+        if (!future) { const n = el('tspan', hot ? { 'font-weight': 700, fill: COLORS.ink } : { 'font-weight': 700 }, lab); n.textContent = '  ' + fmt(opts.totals[m] || 0); }
+        if (m === opts.highlight) el('rect', { x: ox, y: oy + 13.5, width: mW, height: 1.5, rx: 0.75, fill: COLORS.ink }, svg);
+      } else text(svg, ox, oy + 11, MONTHS[m], { 'font-size': 11 });
       const first = new Date(year, m, 1).getDay(), days = new Date(year, m + 1, 0).getDate();
       for (let d = 1; d <= days; d++) {
         const slot = first + d - 1;

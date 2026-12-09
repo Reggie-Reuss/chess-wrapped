@@ -136,11 +136,18 @@
     state.report = report;
     // profile pictures: whatever a snapshot carries, then a live lookup (never more than a few seconds)
     state.people = Object.assign({}, (window.CW_SNAPSHOT && window.CW_SNAPSHOT.people) || {});
-    if (report.avatar && !state.people[report.user.toLowerCase()]) state.people[report.user.toLowerCase()] = { avatar: report.avatar, title: null };
+    state.peopleDone = !(CW.people && navigator.onLine !== false);
+    if (CW.people) CW.people.cancel();
     if (CW.people && navigator.onLine !== false) {
       setProgress(0.98, 'Finding the faces across the board');
       try { await CW.people.lookup(report.site, CW.people.wanted(report), { into: state.people, budgetMs: 6000 }); } catch (e) { /* initials it is */ }
+      // then, quietly and one request at a time, where everyone else is from (for the country cards)
+      CW.people.lookup(report.site, CW.people.everyone(report, 600), {
+        into: state.people, gapMs: report.site === 'lichess' ? 1000 : 350, onUpdate: peopleChanged,
+        onDone: () => { state.peopleDone = true; peopleChanged(true); }
+      }).catch(() => { state.peopleDone = true; peopleChanged(true); });
     }
+    if (report.avatar) state.people[report.user.toLowerCase()] = Object.assign({}, state.people[report.user.toLowerCase()] || {}, { avatar: report.avatar });
     buildReport(report);
     startStory(report);
   }
@@ -377,6 +384,62 @@
     return g;
   }
 
+  /* ---------------- countries ---------------- */
+  // anything listening for more people to be looked up (the country card and report table)
+  state.peopleWatch = new Set();
+  let peopleT = null;
+  function peopleChanged(now) {
+    if (now === true) { clearTimeout(peopleT); peopleT = null; state.peopleWatch.forEach(f => f()); return; }
+    if (peopleT) return;
+    peopleT = setTimeout(() => { peopleT = null; state.peopleWatch.forEach(f => f()); }, 1200);
+  }
+  const REGION_NAMES = (() => { try { return new Intl.DisplayNames(['en'], { type: 'region' }); } catch (e) { return null; } })();
+  // Chess.com's own codes for places without an ISO code, and Lichess's subdivision flags
+  const PLACES = { XA: 'Canary Islands', XB: 'Basque Country', XC: 'Catalonia', XE: 'England', XG: 'Galicia', XK: 'Kosovo', XP: 'Palestine', XS: 'Scotland', XW: 'Wales',
+    'GB-ENG': 'England', 'GB-SCT': 'Scotland', 'GB-WLS': 'Wales', 'GB-NIR': 'Northern Ireland', 'ES-CT': 'Catalonia', 'ES-EU': 'Basque Country', 'ES-GA': 'Galicia', 'ES-CN': 'Canary Islands' };
+  const SUBFLAG = { XE: 'gbeng', 'GB-ENG': 'gbeng', XS: 'gbsct', 'GB-SCT': 'gbsct', XW: 'gbwls', 'GB-WLS': 'gbwls' };
+  function countryName(code) {
+    if (!code) return null;
+    if (PLACES[code]) return PLACES[code];
+    if (/^[A-Z]{2}$/.test(code) && code[0] !== 'X' && REGION_NAMES) { try { const n = REGION_NAMES.of(code); return n && n !== code ? n : null; } catch (e) { return null; } }
+    return null; // "International", pirate flags and the like are not places
+  }
+  function flagText(code) {
+    if (SUBFLAG[code]) return String.fromCodePoint(0x1F3F4, ...[...SUBFLAG[code]].map(c => 0xE0000 + c.charCodeAt(0)), 0xE007F);
+    if (/^[A-Z]{2}$/.test(code) && (code[0] !== 'X' || code === 'XK')) return String.fromCodePoint(...[...code].map(c => 0x1F1E6 + c.charCodeAt(0) - 65));
+    return null;
+  }
+  function flag(code) {
+    const t = flagText(code);
+    const f = h('span', 'flag' + (t ? '' : ' none'), t || (code || '?').slice(0, 2));
+    f.setAttribute('aria-hidden', 'true');
+    return f;
+  }
+  // your record against each country, from the opponents looked up so far
+  function countryStats(R) {
+    const by = {}, titled = [];
+    let checked = 0;
+    (R.oppAll || []).forEach(o => {
+      const info = person(o.name);
+      if (!info || !('country' in info)) return;
+      checked++;
+      if (info.title && o.w) titled.push({ name: o.name, title: info.title, w: o.w });
+      const name = countryName(info.country);
+      if (!name) return;
+      const c = by[name] || (by[name] = { code: info.country, name: name, players: 0, games: 0, w: 0, d: 0, l: 0 });
+      c.players++; c.games += o.games; c.w += o.w; c.d += o.d; c.l += o.l;
+    });
+    const list = Object.values(by).sort((a, b) => b.w - a.w || b.games - a.games);
+    const sc = c => (c.w + c.d / 2) / c.games;
+    const solid = list.filter(c => c.games >= 8);
+    const best = solid.slice().sort((a, b) => sc(b) - sc(a) || b.games - a.games)[0] || null;
+    const worst = solid.slice().sort((a, b) => sc(a) - sc(b) || b.games - a.games)[0] || null;
+    const ORDER = ['GM', 'WGM', 'IM', 'WIM', 'FM', 'WFM', 'CM', 'WCM', 'NM', 'WNM', 'LM', 'BOT'];
+    titled.sort((a, b) => ORDER.indexOf(a.title) - ORDER.indexOf(b.title) || b.w - a.w);
+    return { list: list, beaten: list.filter(c => c.w > 0).length, best: best, worst: worst !== best ? worst : null,
+      titled: titled.filter(t => t.title !== 'BOT'), checked: checked, total: (R.oppAll || []).length, done: !!state.peopleDone };
+  }
+
   /* ---------------- small illustrations ---------------- */
   const SVGNS = 'http://www.w3.org/2000/svg';
   function svgEl(tag, attrs, parent) {
@@ -590,31 +653,20 @@
       return c;
     }, 11000);
 
-    // 5. months
+    // 5. month by month and every day you played, on one card
     add(() => {
       const c = card('m-teal', 'b');
-      const bm = R.busiestMonth;
-      const p = panel('Games each month');
-      const perf = R.bestPerfMonth;
+      const bm = R.busiestMonth, perf = R.bestPerfMonth, st = R.dayStreak;
+      const p = panel('Every day of ' + R.year + ' · games each month');
       append(c, h('div', 'kicker', 'Month by month'), h('h2', 'headline', monthName(bm.month) + ' was your busiest month.'),
-        rich('sub', [B(plural(bm.games, 'game')), ', ', pct(bm.games / R.totals.games) + ' of your year. ', bm.delta ? ['Rating that month: ', B(signed(bm.delta)), '. '] : null,
-          perf ? ['Your best month on the board was ', B(monthName(perf.month)), ': you performed at ', B(fmt(perf.perf)), ' in ' + perf.timeClass.toLowerCase() + '.'] : null]),
+        rich('sub', [B(plural(bm.games, 'game')), ', ' + pct(bm.games / R.totals.games) + ' of your year', bm.delta ? [', ', B(signed(bm.delta)), ' rating'] : null, '. ',
+          B(plural(R.totals.daysPlayed, 'day')), ' at the board', st && st.n > 1 ? ['; your longest run was ', B(st.n + ' days in a row'), ' (' + fmtDay(st.from) + ' to ' + fmtDay(st.to) + ')'] : null, '.',
+          perf ? [' Best month on the board: ', B(monthName(perf.month)), ' (performance ' + fmt(perf.perf) + ' in ' + perf.timeClass.toLowerCase() + ').'] : null]),
         h('div', 'spacer'), p);
-      onEnter(c, () => C.columns(append(p, h('div')).lastChild, monthRows(R, true), { height: 170, label: 'Games each month' }));
+      const totals = R.months.map(m => m.games);
+      onEnter(c, () => C.calendarMonths(append(p, h('div')).lastChild, R.calendar, R.year, { cols: 3, maxCell: 11, totals: totals, highlight: bm.month, through: R.partialYear ? new Date(R.through).getMonth() : 11 }));
       return c;
-    }, 9000);
-
-    // 6. calendar
-    add(() => {
-      const c = card('m-ink', 'p');
-      const s = R.dayStreak, bd = R.busiestDay;
-      const p = panel('Every day of ' + R.year);
-      append(c, h('div', 'kicker', 'Every day you played'), h('h2', 'headline', plural(R.totals.daysPlayed, 'day') + ' at the board.'),
-        rich('sub', s && s.n > 1 ? ['Longest streak: ', B(s.n + ' days in a row'), ' (' + fmtDay(s.from) + ' to ' + fmtDay(s.to) + '). Busiest: ', B(fmtDay(bd.day)), ' with ' + plural(bd.games, 'game') + '.'] : ['Busiest: ', B(fmtDay(bd.day)), ' with ' + plural(bd.games, 'game') + '.']),
-        h('div', 'spacer'), p);
-      onEnter(c, () => C.calendarMonths(append(p, h('div')).lastChild, R.calendar, R.year, { cols: 3, maxCell: 13 }));
-      return c;
-    }, 10000);
+    }, 11000);
 
     // 7. best and worst day
     if (R.bestDay || R.worstDay) add(() => {
@@ -887,6 +939,45 @@
           tile('Right after a loss', pct(s.afterLoss.winRate), 'win rate · ' + signed(s.afterLoss.rating) + ' rating')));
       return c;
     });
+
+    // 22b. around the world: where the people you beat are from (filled in as lookups arrive)
+    if ((R.oppAll || []).length >= 10 && CW.people && (navigator.onLine !== false || Object.keys(state.people || {}).length)) add(() => {
+      const c = card('m-blue', 'n');
+      const head = h('h2', 'headline'), sub = h('p', 'sub'), list = h('ol', 'rank-list country-list'), foot = h('div', 'trio'), note = h('div', 'art-note country-note');
+      append(c, h('div', 'kicker', 'Around the world'), head, sub, h('div', 'spacer'), list, h('div', 'spacer'), foot, note);
+      const draw = () => {
+        const S = countryStats(R);
+        const top = S.list[0];
+        const quiet = !S.list.length && (S.done || S.checked >= 40);
+        head.textContent = S.beaten >= 2 ? 'You beat players from ' + S.beaten + ' countries.' : S.list.length ? 'Your opponents came from ' + plural(S.list.length, 'country') + '.'
+          : quiet ? 'Your opponents keep their flags to themselves.' : 'Where your opponents are from…';
+        sub.textContent = '';
+        append(sub, top && top.w ? ['Most wins against ', h('b', null, top.name), ': ' + plural(top.w, 'win') + ' over ' + plural(top.players, 'player') + '.']
+          : quiet ? 'Hardly any of the profiles we checked list a country.' : 'Looking up where everyone is from, one at a time.');
+        list.textContent = '';
+        S.list.slice(0, 5).forEach(k => {
+          const li = h('li');
+          const nm = h('span', 'rl-name', k.name);
+          nm.appendChild(h('span', 'rl-sub', plural(k.players, 'player') + ' · ' + plural(k.games, 'game')));
+          append(li, flag(k.code), nm, append(h('span', 'rl-val'), String(k.w), h('small', null, ' W')));
+          li.title = k.name + ': ' + k.w + 'W ' + k.d + 'D ' + k.l + 'L';
+          list.appendChild(li);
+        });
+        foot.textContent = '';
+        const rec = k => k.w + 'W ' + k.d + 'D ' + k.l + 'L';
+        if (S.best) foot.appendChild(tile('Best record', S.best.name, rec(S.best), true));
+        if (S.worst) foot.appendChild(tile('Toughest crowd', S.worst.name, rec(S.worst)));
+        if (S.titled.length) foot.appendChild(tile('Titled players beaten', String(S.titled.length), S.titled.slice(0, 3).map(t => t.title + ' ' + t.name).join(', ')));
+        foot.className = foot.children.length === 3 ? 'trio' : 'duo';
+        foot.querySelectorAll('.t-value').forEach(v => { if (v.textContent.length > 9) v.classList.add('long'); });
+        note.textContent = S.done ? 'From the ' + fmt(S.checked) + ' opponents whose profiles list a country or title.'
+          : 'Checked ' + fmt(S.checked) + ' of ' + fmt(Math.min(S.total, 600)) + ' opponents so far; the rest are still being looked up, gently.';
+      };
+      draw();
+      onEnter(c, () => state.peopleWatch.add(draw));
+      c._leave = () => state.peopleWatch.delete(draw);
+      return c;
+    }, 10000);
 
     // 23. persona
     if (R.persona) add(() => {
@@ -1415,6 +1506,25 @@
     const vs = rcard('half', 'Against stronger and weaker players', 'Win rate by the rating gap before the game. Ratings estimated from the site’s post-game numbers.');
     chartSlot(vs, slot => C.hbars(slot, R.vsStrength.map(b => ({ label: 'Opponent ' + b.label, value: b.winRate || 0, display: b.games ? pct(b.winRate) : 'n/a', sub: plural(b.games, 'game'), color: C.COLORS.win })), { max: 1 }));
     grid.appendChild(vs);
+    if ((R.oppAll || []).length >= 10 && CW.people) {
+      const wc = rcard('', 'Around the world', 'Your record against each country, from opponents whose profiles list one. Profiles are looked up one at a time in the background and kept in this browser for 30 days.');
+      const body = h('div');
+      wc.appendChild(body);
+      const draw = () => {
+        const S = countryStats(R);
+        body.textContent = '';
+        append(body, h('p', 'r-sub', S.done ? 'Looked up ' + fmt(S.checked) + ' of ' + fmt(S.total) + ' opponents' + (S.total > 600 ? ' (the 600 you played most, then most recently)' : '') + '.'
+          : 'Looked up ' + fmt(S.checked) + ' of ' + fmt(Math.min(S.total, 600)) + ' opponents so far; this table fills in as the rest arrive.'));
+        if (!S.list.length) return;
+        const t = C.table(['Country', 'Players', 'Games', 'W', 'D', 'L', 'Score'], S.list.map(k => [k.name, k.players, k.games, k.w, k.d, k.l, pct((k.w + k.d / 2) / k.games)]));
+        t.open = true;
+        body.appendChild(t);
+        if (S.titled.length) body.appendChild(h('p', 'r-sub', 'Titled players you beat: ' + S.titled.slice(0, 12).map(x => x.title + ' ' + x.name + (x.w > 1 ? ' (' + x.w + ')' : '')).join(', ') + (S.titled.length > 12 ? ', and ' + (S.titled.length - 12) + ' more' : '') + '.'));
+      };
+      draw();
+      state.peopleWatch.add(draw);
+      grid.appendChild(wc);
+    }
 
     /* coach */
     const notes = window.CW_NOTES;
@@ -1457,7 +1567,7 @@
     foot.textContent = 'How the numbers work: ratings are the site’s rating after each game. Times use ' + (R.tz || 'your') + ' time. Material swings, checkmate patterns and opening lines come from replaying every move. ' +
       'A time scramble is a game where both clocks ended under 5s (bullet), 15s (blitz) or 30s (rapid). ' +
       (R.skipped && R.skipped.variant ? R.skipped.variant + ' variant games (Chess960 and others) were left out. ' : '') +
-      'Pieces: “Celtic” by Maurizio Monge (MIT). Not affiliated with Chess.com, Lichess or Spotify.';
+      'Pieces: “Celtic” by Maurizio Monge (MIT). Flags: Twemoji (CC BY 4.0). Not affiliated with Chess.com, Lichess or Spotify.';
     root.appendChild(foot);
   }
 

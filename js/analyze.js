@@ -319,6 +319,8 @@
       return { name: o.name, key: o.key, isBot: o.isBot, games: o.games, w: o.w, d: o.d, l: o.l, last: o.last, lastRating: o.lastRating, bestDay: best[0], bestDayGames: best[1] };
     });
     R.opponents = oppList.slice().sort((a, b) => b.games - a.games || b.w - a.w).slice(0, 10);
+    // every human opponent with your record against them (for countries and titles, looked up later)
+    R.oppAll = oppList.filter(o => !o.isBot).map(o => ({ name: o.name, games: o.games, w: o.w, d: o.d, l: o.l, last: o.last }));
     // a wall of faces: the people you met most, then the most recent
     R.faces = oppList.filter(o => !o.isBot).sort((a, b) => b.games - a.games || b.last - a.last).slice(0, 24).map(o => ({ name: o.name, games: o.games }));
     const humans = oppList.filter(o => !o.isBot && o.games >= 3);

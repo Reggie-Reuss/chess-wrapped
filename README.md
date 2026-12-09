@@ -11,12 +11,13 @@ It is a static site. Everything runs in your browser against the two sites' publ
 - Games, hours and days played, moves made, pieces captured, checks given, different opponents
 - Your main format and time control
 - Rating journey for every time control: peak, low, biggest climb and slide, performance rating, all-time best, and your Lichess percentile
-- Busiest month and your best performance month, a calendar of every day, your longest daily streak
+- Busiest month and your best performance month on a calendar of every day, your longest daily streak
 - Best and worst day (rating gained or lost across all time controls)
 - When you play, when you win, and which part of the day your rating is made or lost in
 - Win / draw / loss, by colour, and how games ended (mate, flag, resignation)
 - Top opponents, your nemesis and your favourite opponent, with their profile pictures (or initials and Lichess flair) and titles; hover a face for the name, click it for the profile. The rivalry card replays your nemesis's best win over you
 - Openings on the board: the main line you actually reach as White and Black, and what each one gained or cost in rating points
+- Around the world: how many countries you beat players from, a country leaderboard, your best and toughest crowds, and titled players you beat
 - Win and loss streaks (with everyone you beat on the way and the rating you climbed), biggest upset, comeback, fastest mate, each replayed move by move
 - A checkmate gallery: every mate classified (back rank, smothered, discovered, double check, by promotion, en passant, castling) with where the kings fell
 - Time scrambles, flags, clock left in wins and losses
@@ -107,7 +108,7 @@ Notes are rendered as HTML because you write them yourself. `snapshots/` and `pe
 - **No engine analysis**, so no brilliant-move counts (see above). Accuracy is shown only where the site already analysed the game.
 - **Personality matches are judgement calls.** Each title is one number from your games (share of bullet, share of wins on time, and so on), scored from an ordinary player (0%) to the textbook case (90%), creeping toward 99% beyond that. The reference points are set by hand in `js/insights.js`, not measured across all players, so treat the percentages as a playful scale rather than a percentile.
 - **A few extra requests.** Besides the game archives, the page asks Chess.com for your all-time bests (`/pub/player/{user}/stats`) and Lichess for each time control's best and percentile (`/api/user/{user}/perf/{perf}`).
-- **Profile pictures are looked up live.** On Chess.com that is one public profile request (`/pub/player/{name}`) for each of up to about 45 people, four at a time; on Lichess, one bulk request (`/api/users`). The story waits at most six seconds for them; anyone not found by then gets an initials badge. Lichess has no profile pictures, only titles and each player's chosen flair icon. Snapshot pages look pictures up the same way when they are opened online.
+- **Profiles are looked up live, gently.** On Chess.com that is one public profile request (`/pub/player/{name}`) per person, strictly one at a time with a pause between them (about two a second), as Chess.com asks of API users; a "too many requests" answer pauses and slows the queue. The story waits at most six seconds for the first faces; anyone not found by then gets an initials badge. After that, up to 600 opponents (most games first) are looked up in the background for the country card, which takes a few minutes and fills in while you watch. On Lichess it is one bulk request (`/api/users`) per 300 players, also one at a time. Lichess has no profile pictures, only titles, flags and each player's chosen flair icon. Results are kept in your browser (localStorage) for 30 days, so a second visit asks again only about new people. Snapshot pages look people up the same way when they are opened online.
 - **Lichess is slower for heavy players.** Its export API streams about 20 to 30 games a second for anonymous requests, so a 10,000-game year takes several minutes. The page shows progress and resumes if the stream is cut or rate-limited.
 - **Chess.com sits behind Cloudflare.** Normal browsers are fine. VPNs, some privacy tools and automated browsers can get challenged, and the page then reports that it could not reach chess.com.
 - **Lichess sometimes refuses an export**: for closed or restricted accounts, and for a while after many downloads from one connection. The page tells you when this happens; for the second case, try again later.
@@ -153,6 +154,7 @@ MIT. See [LICENSE](LICENSE).
 Bundled assets keep their own licences:
 
 - Chess pieces: "Celtic" by Maurizio Monge, MIT ([assets/pieces/celtic/LICENSE.txt](assets/pieces/celtic/LICENSE.txt)).
+- Country flags: Twemoji graphics by Twitter, CC BY 4.0, in the "Twemoji Country Flags" font from country-flag-emoji-polyfill by TalkJS, MIT ([assets/fonts/TwemojiCountryFlags-LICENSE.md](assets/fonts/TwemojiCountryFlags-LICENSE.md)).
 - Font: Inter by The Inter Project Authors, SIL Open Font License 1.1 ([assets/fonts/Inter-OFL.txt](assets/fonts/Inter-OFL.txt)).
 
 Not affiliated with Chess.com, Lichess or Spotify. Game data comes from their public APIs.
