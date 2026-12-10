@@ -4,7 +4,8 @@
  * Chess.com: one public profile request per player (avatar, title, country). Requests
  * go strictly one at a time with a pause between them, because Chess.com asks API users
  * to send requests in series; a "too many requests" answer pauses the queue and slows it
- * down. Lichess has no profile pictures; one bulk request per 300 players gives each
+ * down, and five failed requests in a row (a bot check, a firewall, the site down) stop that
+ * site's lookups for the rest of the visit. Lichess has no profile pictures; one bulk request per 300 players gives each
  * player's title, flag and chosen "flair" icon, again one request at a time.
  *
  * Results are kept in this browser for 30 days (localStorage), so opening the same
@@ -46,26 +47,40 @@
   }
 
   /* ---- one request at a time, page-wide ---- */
-  let chain = Promise.resolve(), gen = 0, slow = 1, stopped = false;
-  function serial(task) {
+  // Per site, for this visit: how much to slow down, failures in a row, and why lookups
+  // stopped, if they did: 'busy' (the site kept saying "too many requests") or 'blocked'
+  // (requests kept failing: a bot check, a firewall, a VPN, the site down). A site that
+  // refuses us should hear from us a handful of times, not once per opponent.
+  const MAX_FAILS = 5;
+  let chain = Promise.resolve(), gen = 0, slow = {}, fails = {}, stopped = {};
+  function serial(site, task) {
     const g = gen;
-    const p = chain.then(() => (g === gen && !stopped ? task() : null));
+    const p = chain.then(() => (g === gen && !stopped[site] ? task() : null));
     chain = p.catch(() => {});
     return p;
   }
+  // any answer from the site resets the count; MAX_FAILS failures in a row stop that site
+  function outcome(site, answered) {
+    if (stopped[site]) return;
+    if (answered) { fails[site] = 0; return; }
+    fails[site] = (fails[site] || 0) + 1;
+    if (fails[site] >= MAX_FAILS) stopped[site] = 'blocked';
+  }
+  // the pause after a request: longer while requests are failing
+  const pause = (site, gapMs) => (stopped[site] ? Promise.resolve() : sleep(gapMs * (slow[site] || 1) * (1 + (fails[site] || 0))));
   // a fetch that respects "too many requests": wait as told (or a minute), slow down, try once more
-  async function politeFetch(url, init) {
+  async function politeFetch(site, url, init) {
     for (let attempt = 0; attempt < 2; attempt++) {
       const ctl = new AbortController();
       const t = setTimeout(() => ctl.abort(), 8000);
       let res;
       try { res = await fetch(url, Object.assign({ signal: ctl.signal }, init || {})); } finally { clearTimeout(t); }
       if (res.status !== 429) return res;
-      slow = Math.min(8, slow * 2);
+      slow[site] = Math.min(8, (slow[site] || 1) * 2);
       const wait = Math.min(120, Number(res.headers.get('Retry-After')) || 60) * 1000;
       await sleep(wait);
     }
-    stopped = true; // still refused after waiting: stop asking for this visit
+    stopped[site] = 'busy'; // still refused after waiting: stop asking this site for this visit
     return null;
   }
 
@@ -79,17 +94,20 @@
     return Promise.all(names.map(name => {
       const key = name.toLowerCase();
       if (cached[key]) { out[key] = cached[key]; return null; }
-      return serial(async () => {
+      return serial('chesscom', async () => {
         if (out[key]) return;
+        let answered = false;
         try {
-          const res = await politeFetch('https://api.chess.com/pub/player/' + encodeURIComponent(key));
+          const res = await politeFetch('chesscom', 'https://api.chess.com/pub/player/' + encodeURIComponent(key));
           if (res && res.ok) {
             const p = await res.json();
             out[key] = { avatar: p.avatar || null, title: p.title || null, country: chesscomCountry(p.country) };
           } else if (res && res.status === 404) out[key] = { avatar: null, title: null, country: null, gone: true };
+          answered = !!out[key];
           if (out[key]) { remember('chesscom', key, out[key]); if (onUpdate) onUpdate(key); }
-        } catch (e) { /* no picture for this one */ }
-        await sleep(gapMs * slow);
+        } catch (e) { /* refused, blocked or timed out: no picture for this one */ }
+        outcome('chesscom', answered);
+        await pause('chesscom', gapMs);
       });
     })).then(() => out);
   }
@@ -100,10 +118,12 @@
     const jobs = [];
     for (let i = 0; i < todo.length; i += 300) {
       const batch = todo.slice(i, i + 300);
-      jobs.push(serial(async () => {
+      jobs.push(serial('lichess', async () => {
+        let answered = false;
         try {
-          const res = await politeFetch('https://lichess.org/api/users', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: batch.join(',') });
+          const res = await politeFetch('lichess', 'https://lichess.org/api/users', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: batch.join(',') });
           if (res && res.ok) {
+            answered = true;
             (await res.json()).forEach(u => {
               const key = String(u.id || u.username).toLowerCase();
               const flag = u.profile && (u.profile.flag || u.profile.country);
@@ -115,7 +135,8 @@
             if (onUpdate) onUpdate(null);
           }
         } catch (e) { /* titles are optional */ }
-        await sleep(Math.max(gapMs, 1000) * slow);
+        outcome('lichess', answered);
+        await pause('lichess', Math.max(gapMs, 1000));
       }));
     }
     return Promise.all(jobs).then(() => out);
@@ -139,7 +160,9 @@
   }
 
   // forget the queue (a new player was loaded)
-  function cancel() { gen++; stopped = false; slow = 1; }
+  function cancel() { gen++; stopped = {}; slow = {}; fails = {}; }
+  // why lookups on a site stopped early this visit ('busy' or 'blocked'), or null
+  const status = site => stopped[site] || null;
 
   // the names worth a picture, in order: the player, their rivals, their regulars,
   // everyone in a featured game, the win streak, then the wall of faces
@@ -161,5 +184,5 @@
     return (R.oppAll || []).slice().sort((a, b) => b.games - a.games || (b.last || 0) - (a.last || 0)).slice(0, cap || 600).map(o => o.name);
   }
 
-  CW.people = { lookup: lookup, wanted: wanted, everyone: everyone, cancel: cancel };
+  CW.people = { lookup: lookup, wanted: wanted, everyone: everyone, cancel: cancel, status: status, MAX_FAILS: MAX_FAILS };
 })(typeof window !== 'undefined' ? window : globalThis);

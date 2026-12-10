@@ -449,7 +449,8 @@
     const ORDER = ['GM', 'WGM', 'IM', 'WIM', 'FM', 'WFM', 'CM', 'WCM', 'NM', 'WNM', 'LM', 'BOT'];
     titled.sort((a, b) => ORDER.indexOf(a.title) - ORDER.indexOf(b.title) || b.w - a.w);
     return { list: list, beaten: list.filter(c => c.w > 0).length, best: best, worst: worst !== best ? worst : null,
-      titled: titled.filter(t => t.title !== 'BOT'), checked: checked, total: (R.oppAll || []).length, done: !!state.peopleDone };
+      titled: titled.filter(t => t.title !== 'BOT'), checked: checked, total: (R.oppAll || []).length, done: !!state.peopleDone,
+      stopped: (CW.people && CW.people.status && CW.people.status(R.site)) || null };
   }
   // how far the background country lookups have got, with a rough time left. The country
   // card and table show only this until every lookup is in, so their numbers never shift.
@@ -480,9 +481,20 @@
       }
     };
   }
+  // why the lookups stopped early, when they did (see CW.people.status)
+  function stopWhy(S, site) {
+    if (S.stopped === 'blocked') return siteName(site) + ' stopped answering (a VPN, a firewall or a bot check can cause that), so we stopped asking';
+    if (S.stopped === 'busy') return siteName(site) + ' asked us to slow down, so we stopped asking';
+    return null;
+  }
   // the note under finished country numbers: how many profiles they rest on
-  const countrySource = S => (S.checked >= S.total ? 'From all ' + fmt(S.total) + ' of your opponents’ profiles.'
-    : 'From the profiles of ' + fmt(S.checked) + ' of your ' + fmt(S.total) + ' opponents' + (S.total > 600 ? ', the ones you played most' : '') + '.');
+  function countrySource(S, site) {
+    const why = stopWhy(S, site);
+    if (why && !S.checked) return why + '. Try again later, or on another connection.';
+    return (S.checked >= S.total ? 'From all ' + fmt(S.total) + ' of your opponents’ profiles'
+      : 'From the profiles of ' + fmt(S.checked) + ' of your ' + fmt(S.total) + ' opponents' + (S.total > 600 && !why ? ', the ones you played most' : '')) +
+      (why ? '; then ' + why + '.' : '.');
+  }
 
   /* ---------------- the style map ---------------- */
   // famous players' profiles (js/pros.js, built with tools/pros.html), placed with the same tables as you
@@ -1145,11 +1157,12 @@
       const fill = () => {
         const S = countryStats(R);
         const top = S.list[0];
+        const cut = !S.list.length && S.stopped; // nothing to show because the site stopped answering, not because nobody lists a flag
         head.textContent = S.beaten >= 2 ? 'You beat players from ' + S.beaten + ' countries.' : S.list.length ? 'Your opponents came from ' + plural(S.list.length, 'country') + '.'
-          : 'Your opponents keep their flags to themselves.';
+          : cut ? 'We couldn’t check where your opponents are from.' : 'Your opponents keep their flags to themselves.';
         sub.textContent = '';
         append(sub, top && top.w ? ['Most wins against ', h('b', null, top.name), ': ' + plural(top.w, 'win') + ' over ' + plural(top.players, 'player') + '.']
-          : S.list.length ? '' : 'Hardly any of the profiles we checked list a country.');
+          : S.list.length ? '' : cut ? 'Their profiles did not load this time, so this card has nothing to count.' : 'Hardly any of the profiles we checked list a country.');
         const list = h('ol', 'rank-list country-list'), foot = h('div', 'trio');
         S.list.slice(0, 5).forEach(k => {
           const li = h('li');
@@ -1167,7 +1180,7 @@
         foot.querySelectorAll('.t-value').forEach(v => { if (v.textContent.length > 9) v.classList.add('long'); });
         body.textContent = '';
         append(body, list, h('div', 'spacer'), foot);
-        note.textContent = countrySource(S);
+        note.textContent = countrySource(S, R.site);
       };
       const draw = () => {
         if (final) return;
@@ -1700,7 +1713,7 @@
         state.peopleWatch.delete(draw);
         const S = countryStats(R);
         body.textContent = '';
-        append(body, h('p', 'r-sub', countrySource(S)));
+        append(body, h('p', 'r-sub', countrySource(S, R.site)));
         if (!S.list.length) return;
         const t = C.table(['Country', 'Players', 'Games', 'W', 'D', 'L', 'Score'], S.list.map(k => [k.name, k.players, k.games, k.w, k.d, k.l, pct((k.w + k.d / 2) / k.games)]));
         t.open = true;
