@@ -138,7 +138,9 @@
     state.people = Object.assign({}, (window.CW_SNAPSHOT && window.CW_SNAPSHOT.people) || {});
     state.proPeople = {};
     state.proWatch.clear();
+    state.peopleWatch.clear();
     state.peopleDone = !(CW.people && navigator.onLine !== false);
+    state.peopleList = [];
     if (CW.people) CW.people.cancel();
     if (CW.people && navigator.onLine !== false) {
       setProgress(0.98, 'Finding the faces across the board');
@@ -147,7 +149,11 @@
       const proNames = ((window.CW_PROS && window.CW_PROS.list) || []).filter(p => p.site === 'chesscom').map(p => p.user);
       CW.people.lookup('chesscom', proNames, { into: state.proPeople, gapMs: 350, onDone: () => state.proWatch.forEach(f => f()) }).catch(() => {});
       // then, quietly and one request at a time, where everyone else is from (for the country cards)
-      CW.people.lookup(report.site, CW.people.everyone(report, 600), {
+      const everyone = CW.people.everyone(report, 600);
+      state.peopleList = everyone.filter(n => /^[a-z0-9_-]{2,40}$/i.test(n)); // the names the lookup will actually ask about
+      state.peopleT0 = Date.now(); state.peopleN0 = 0;
+      state.peopleN0 = lookupProgress().done;
+      CW.people.lookup(report.site, everyone, {
         into: state.people, gapMs: report.site === 'lichess' ? 1000 : 350, onUpdate: peopleChanged,
         onDone: () => { state.peopleDone = true; peopleChanged(true); }
       }).catch(() => { state.peopleDone = true; peopleChanged(true); });
@@ -445,6 +451,38 @@
     return { list: list, beaten: list.filter(c => c.w > 0).length, best: best, worst: worst !== best ? worst : null,
       titled: titled.filter(t => t.title !== 'BOT'), checked: checked, total: (R.oppAll || []).length, done: !!state.peopleDone };
   }
+  // how far the background country lookups have got, with a rough time left. The country
+  // card and table show only this until every lookup is in, so their numbers never shift.
+  function lookupProgress() {
+    const list = state.peopleList || [];
+    const done = list.filter(n => { const i = person(n); return i && 'country' in i; }).length;
+    const left = list.length - done;
+    let eta = null;
+    if (left > 0) {
+      const got = done - (state.peopleN0 || 0), secs = (Date.now() - (state.peopleT0 || Date.now())) / 1000;
+      eta = left * (got >= 10 ? secs / got : 0.6);
+    }
+    return { done: done, total: list.length, frac: list.length ? done / list.length : 1, eta: eta };
+  }
+  const etaText = s => (s == null ? '' : s < 45 ? 'under a minute left' : 'about ' + Math.max(1, Math.round(s / 60)) + ' min left');
+  function lookupMeter() {
+    const fill = h('i'), text = h('div', 'lm-text'), track = append(h('div', 'lm-track'), fill);
+    track.setAttribute('role', 'progressbar');
+    track.setAttribute('aria-label', 'Opponent profiles checked');
+    track.setAttribute('aria-valuemin', '0');
+    return {
+      node: append(h('div', 'lookup-meter'), track, text),
+      set: P => {
+        fill.style.width = (P.frac * 100).toFixed(1) + '%';
+        track.setAttribute('aria-valuemax', String(P.total));
+        track.setAttribute('aria-valuenow', String(P.done));
+        text.textContent = fmt(P.done) + ' of ' + fmt(P.total) + ' profiles checked' + (P.eta != null ? ' · ' + etaText(P.eta) : '');
+      }
+    };
+  }
+  // the note under finished country numbers: how many profiles they rest on
+  const countrySource = S => (S.checked >= S.total ? 'From all ' + fmt(S.total) + ' of your opponents’ profiles.'
+    : 'From the profiles of ' + fmt(S.checked) + ' of your ' + fmt(S.total) + ' opponents' + (S.total > 600 ? ', the ones you played most' : '') + '.');
 
   /* ---------------- the style map ---------------- */
   // famous players' profiles (js/pros.js, built with tools/pros.html), placed with the same tables as you
@@ -996,45 +1034,6 @@
       return c;
     });
 
-    // 22b. around the world: where the people you beat are from (filled in as lookups arrive)
-    if ((R.oppAll || []).length >= 10 && CW.people && (navigator.onLine !== false || Object.keys(state.people || {}).length)) add(() => {
-      const c = card('m-blue', 'n');
-      const head = h('h2', 'headline'), sub = h('p', 'sub'), list = h('ol', 'rank-list country-list'), foot = h('div', 'trio'), note = h('div', 'art-note country-note');
-      append(c, h('div', 'kicker', 'Around the world'), head, sub, h('div', 'spacer'), list, h('div', 'spacer'), foot, note);
-      const draw = () => {
-        const S = countryStats(R);
-        const top = S.list[0];
-        const quiet = !S.list.length && (S.done || S.checked >= 40);
-        head.textContent = S.beaten >= 2 ? 'You beat players from ' + S.beaten + ' countries.' : S.list.length ? 'Your opponents came from ' + plural(S.list.length, 'country') + '.'
-          : quiet ? 'Your opponents keep their flags to themselves.' : 'Where your opponents are from…';
-        sub.textContent = '';
-        append(sub, top && top.w ? ['Most wins against ', h('b', null, top.name), ': ' + plural(top.w, 'win') + ' over ' + plural(top.players, 'player') + '.']
-          : quiet ? 'Hardly any of the profiles we checked list a country.' : 'Looking up where everyone is from, one at a time.');
-        list.textContent = '';
-        S.list.slice(0, 5).forEach(k => {
-          const li = h('li');
-          const nm = h('span', 'rl-name', k.name);
-          nm.appendChild(h('span', 'rl-sub', plural(k.players, 'player') + ' · ' + plural(k.games, 'game')));
-          append(li, flag(k.code), nm, append(h('span', 'rl-val'), String(k.w), h('small', null, ' W')));
-          li.title = k.name + ': ' + k.w + 'W ' + k.d + 'D ' + k.l + 'L';
-          list.appendChild(li);
-        });
-        foot.textContent = '';
-        const rec = k => k.w + 'W ' + k.d + 'D ' + k.l + 'L';
-        if (S.best) foot.appendChild(tile('Best record', S.best.name, rec(S.best), true));
-        if (S.worst) foot.appendChild(tile('Toughest crowd', S.worst.name, rec(S.worst)));
-        if (S.titled.length) foot.appendChild(tile('Titled players beaten', String(S.titled.length), S.titled.slice(0, 3).map(t => t.title + ' ' + t.name).join(', ')));
-        foot.className = foot.children.length === 3 ? 'trio' : 'duo';
-        foot.querySelectorAll('.t-value').forEach(v => { if (v.textContent.length > 9) v.classList.add('long'); });
-        note.textContent = S.done ? 'From the ' + fmt(S.checked) + ' opponents whose profiles list a country or title.'
-          : 'Checked ' + fmt(S.checked) + ' of ' + fmt(Math.min(S.total, 600)) + ' opponents so far; the rest are still being looked up, gently.';
-      };
-      draw();
-      onEnter(c, () => state.peopleWatch.add(draw));
-      c._leave = () => state.peopleWatch.delete(draw);
-      return c;
-    }, 10000);
-
     // 23. persona
     if (R.persona) add(() => {
       const c = card('m-fuchsia', null);
@@ -1125,6 +1124,66 @@
       }
       return c;
     }, s.ms || 14000));
+
+    // 25b. around the world: where the people you beat are from. It sits near the end so the
+    // background profile lookups get the whole story to finish, and it shows numbers only once
+    // every profile is in, so they never shift while you read them. If the lookups are still
+    // going, the card shows how far they have got and waits for them (skippable, two minutes at most).
+    if ((R.oppAll || []).length >= 10 && CW.people && (navigator.onLine !== false || Object.keys(state.people || {}).length)) add(() => {
+      const c = card('m-blue', 'n');
+      const head = h('h2', 'headline'), sub = h('p', 'sub'), body = h('div', 'country-body'), note = h('div', 'art-note country-note');
+      append(c, h('div', 'kicker', 'Around the world'), head, sub, h('div', 'spacer'), body, note);
+      let meter = null, final = false;
+      const waiting = () => {
+        head.textContent = 'Where your opponents are from…';
+        sub.textContent = 'Checking each opponent’s profile for a country, one at a time so ' + siteName(R.site) + ' is never flooded. The leaderboard appears once they are all in.';
+        meter = lookupMeter();
+        body.textContent = '';
+        append(body, meter.node, h('div', 'spacer'));
+        note.textContent = 'Skip ahead any time: your report shows the full table when it is done.';
+      };
+      const fill = () => {
+        const S = countryStats(R);
+        const top = S.list[0];
+        head.textContent = S.beaten >= 2 ? 'You beat players from ' + S.beaten + ' countries.' : S.list.length ? 'Your opponents came from ' + plural(S.list.length, 'country') + '.'
+          : 'Your opponents keep their flags to themselves.';
+        sub.textContent = '';
+        append(sub, top && top.w ? ['Most wins against ', h('b', null, top.name), ': ' + plural(top.w, 'win') + ' over ' + plural(top.players, 'player') + '.']
+          : S.list.length ? '' : 'Hardly any of the profiles we checked list a country.');
+        const list = h('ol', 'rank-list country-list'), foot = h('div', 'trio');
+        S.list.slice(0, 5).forEach(k => {
+          const li = h('li');
+          const nm = h('span', 'rl-name', k.name);
+          nm.appendChild(h('span', 'rl-sub', plural(k.players, 'player') + ' · ' + plural(k.games, 'game')));
+          append(li, flag(k.code), nm, append(h('span', 'rl-val'), String(k.w), h('small', null, ' W')));
+          li.title = k.name + ': ' + k.w + 'W ' + k.d + 'D ' + k.l + 'L';
+          list.appendChild(li);
+        });
+        const rec = k => k.w + 'W ' + k.d + 'D ' + k.l + 'L';
+        if (S.best) foot.appendChild(tile('Best record', S.best.name, rec(S.best), true));
+        if (S.worst) foot.appendChild(tile('Toughest crowd', S.worst.name, rec(S.worst)));
+        if (S.titled.length) foot.appendChild(tile('Titled players beaten', String(S.titled.length), S.titled.slice(0, 3).map(t => t.title + ' ' + t.name).join(', ')));
+        foot.className = foot.children.length === 3 ? 'trio' : 'duo';
+        foot.querySelectorAll('.t-value').forEach(v => { if (v.textContent.length > 9) v.classList.add('long'); });
+        body.textContent = '';
+        append(body, list, h('div', 'spacer'), foot);
+        note.textContent = countrySource(S);
+      };
+      const draw = () => {
+        if (final) return;
+        if (!state.peopleDone) { if (!meter) waiting(); meter.set(lookupProgress()); return; }
+        final = true;
+        state.peopleWatch.delete(draw);
+        fill();
+        // filled in while on screen: the reading time starts now
+        if (meter && state.current === c) state.elapsed = 0;
+      };
+      c._waiting = () => !final && performance.now() < (c._waitUntil || 0);
+      draw();
+      onEnter(c, () => { c._waitUntil = performance.now() + 120000; if (!final) { state.peopleWatch.add(draw); draw(); } });
+      c._leave = () => state.peopleWatch.delete(draw);
+      return c;
+    }, 10000);
 
     // 26. the end
     add(() => {
@@ -1220,7 +1279,8 @@
     const step = now => {
       if ($('view-story').hidden) return;
       const dt = now - state.last; state.last = now;
-      if (!state.paused && !state.holding && spec.dur) state.elapsed += dt;
+      const waiting = state.current && state.current._waiting && state.current._waiting(); // a card still waiting for its data
+      if (!state.paused && !state.holding && !waiting && spec.dur) state.elapsed += dt;
       if (bar) bar.firstChild.style.width = spec.dur ? Math.min(100, state.elapsed / spec.dur * 100) + '%' : '100%';
       if (spec.dur && state.elapsed >= spec.dur) { go(state.idx + 1); return; }
       state.timer = requestAnimationFrame(step);
@@ -1626,11 +1686,21 @@
       const wc = rcard('', 'Around the world', 'Your record against each country, from opponents whose profiles list one. Profiles are looked up one at a time in the background and kept in this browser for 30 days.');
       const body = h('div');
       wc.appendChild(body);
+      let meter = null;
       const draw = () => {
+        // until every lookup is in, only progress: a table that re-sorts itself as you read it helps nobody
+        if (!state.peopleDone) {
+          if (!meter) {
+            meter = lookupMeter();
+            append(body, h('p', 'r-sub', 'Looking up where your opponents are from, one profile at a time. The table appears once they are all in, so its numbers do not shift while you read them.'), meter.node);
+          }
+          meter.set(lookupProgress());
+          return;
+        }
+        state.peopleWatch.delete(draw);
         const S = countryStats(R);
         body.textContent = '';
-        append(body, h('p', 'r-sub', S.done ? 'Looked up ' + fmt(S.checked) + ' of ' + fmt(S.total) + ' opponents' + (S.total > 600 ? ' (the 600 you played most, then most recently)' : '') + '.'
-          : 'Looked up ' + fmt(S.checked) + ' of ' + fmt(Math.min(S.total, 600)) + ' opponents so far; this table fills in as the rest arrive.'));
+        append(body, h('p', 'r-sub', countrySource(S)));
         if (!S.list.length) return;
         const t = C.table(['Country', 'Players', 'Games', 'W', 'D', 'L', 'Score'], S.list.map(k => [k.name, k.players, k.games, k.w, k.d, k.l, pct((k.w + k.d / 2) / k.games)]));
         t.open = true;
@@ -1638,7 +1708,7 @@
         if (S.titled.length) body.appendChild(h('p', 'r-sub', 'Titled players you beat: ' + S.titled.slice(0, 12).map(x => x.title + ' ' + x.name + (x.w > 1 ? ' (' + x.w + ')' : '')).join(', ') + (S.titled.length > 12 ? ', and ' + (S.titled.length - 12) + ' more' : '') + '.'));
       };
       draw();
-      state.peopleWatch.add(draw);
+      if (!state.peopleDone) state.peopleWatch.add(draw);
       grid.appendChild(wc);
     }
 
