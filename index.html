@@ -6,10 +6,23 @@
 <title>Chess Wrapped: your year in chess</title>
 <meta name="description" content="A year-in-review for any Chess.com or Lichess player: rating journey, rivals, openings on the board, game replays as GIFs, checkmate gallery and coach notes. Runs in your browser.">
 <meta name="theme-color" content="#0a0b0e">
-<meta name="referrer" content="no-referrer">
+<meta name="referrer" content="strict-origin">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23121419'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="css/inter.css">
 <link rel="stylesheet" href="css/wrapped.css">
+<!-- Visit counter: Cloudflare Web Analytics, no cookies. It reports the page path, never the
+     ?user=… part of a link. It runs only on the published copy, so local runs and forks send nothing. -->
+<script>
+(function () {
+  var token = 'd4b2e8b558784beba41f73d21a7f4611';
+  if (!token || location.hostname !== 'reggie-reuss.github.io') return;
+  var s = document.createElement('script');
+  s.type = 'module';
+  s.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+  s.setAttribute('data-cf-beacon', JSON.stringify({ token: token, spa: false }));
+  document.head.appendChild(s);
+})();
+</script>
 </head>
 <body>
 <main id="app">
@@ -44,7 +57,7 @@
         <li>Game replays and GIFs</li><li>Checkmate gallery</li><li>Tilt and time-of-day</li><li>Coach notes</li>
         <li>Your rivals, face to face</li><li>Its own soundtrack</li>
       </ul>
-      <p class="fine">Runs entirely in your browser. Games come straight from the public Chess.com and Lichess APIs; nothing is stored or sent anywhere else. Times use your device's time zone.</p>
+      <p class="fine">Runs entirely in your browser. Games come straight from the public Chess.com and Lichess APIs and are never stored or sent anywhere else. A cookie-free Cloudflare counter tallies visits; it never sees a username. Times use your device's time zone.</p>
      </div>
      <figure class="start-art" aria-label="A famous game replaying on a board">
       <div class="art-frame">

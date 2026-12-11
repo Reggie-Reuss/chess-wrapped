@@ -2,7 +2,7 @@
 
 A Spotify-Wrapped-style year in review for any **Chess.com** or **Lichess** player. Type a username, pick a year, and get a story you tap through, a full report, and a share image.
 
-It is a static site. Everything runs in your browser against the two sites' public APIs: no server, no API keys, no account, nothing stored.
+It is a static site. Everything runs in your browser against the two sites' public APIs: no server, no API keys, no account, nothing stored. The published copy also has a cookie-free visit counter ([below](#visit-counter)).
 
 ## What you get
 
@@ -78,6 +78,12 @@ python -m http.server 8000
 ## Host it on GitHub Pages
 
 Push the repo, then **Settings → Pages → Deploy from a branch → `main` / root**. The page links back to its own repository automatically when it is served from `*.github.io`.
+
+### Visit counter
+
+The published copy counts visits with [Cloudflare Web Analytics](https://www.cloudflare.com/web-analytics/): no cookies and no fingerprinting. Each visit sends Cloudflare the page path (without the `?site=…&user=…` part, which Cloudflare's script strips before sending), the site the visitor came from, the browser and system versions, and page-speed timings. It never sees a chess username or any game. The page sends only its own address, `https://reggie-reuss.github.io/`, as the referrer with every request (`<meta name="referrer" content="strict-origin">`), because Cloudflare refuses reports that carry none. Ad blockers often block the counter, so its numbers run low.
+
+The snippet at the end of `<head>` in `index.html` runs only on `reggie-reuss.github.io`, so your fork or local copy sends nothing. To count your own visits, add your site in Cloudflare (Web Analytics → Add a site) and put your token and hostname in that snippet.
 
 ## Snapshots and personal notes
 
